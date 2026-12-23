@@ -1,0 +1,147 @@
+"""Words for people. Polish when the system speaks Polish, English otherwise."""
+import os
+import sys
+
+PL = next((os.environ[k] for k in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "").startswith("pl")
+
+TEXT = {
+    "opening": ("Making a copy of your system...", "Robię kopię Twojego systemu..."),
+    "opened": ("The copy is ready ({s:.1f} s). Your real system stays as it is until you say so.",
+               "Kopia gotowa ({s:.1f} s). Prawdziwy system zostaje bez zmian, dopóki nie powiesz inaczej."),
+    "shell": ("You are in the copy now. Change anything you like, then type: exit",
+              "Jesteś teraz w kopii. Zmieniaj, co chcesz, a potem wpisz: exit"),
+    "reviewing": ("Restarting the copy and checking that everything still works...",
+                  "Uruchamiam kopię ponownie i sprawdzam, czy wszystko nadal działa..."),
+    "nothing": ("Nothing was changed in the copy.", "W kopii nic się nie zmieniło."),
+    "packages": ("Programs", "Programy"), "files": ("Settings and files", "Ustawienia i pliki"),
+    "services": ("Services", "Usługi"), "users": ("New accounts", "Nowe konta"),
+    "left": ("Will NOT be carried over", "NIE zostanie przeniesione"), "warnings": ("Careful", "Uwaga"),
+    "checks": ("Checks", "Sprawdzenia"),
+    "ask": ("Move this to your real system? [y = yes, n = throw the copy away, Enter = decide later] ",
+            "Przenieść to do prawdziwego systemu? [t = tak, n = wyrzuć kopię, Enter = zdecyduję później] "),
+    "ask_bad": ("Some checks FAILED. Move it anyway? [y = yes, n = throw the copy away, Enter = decide later] ",
+                "Część sprawdzeń NIE przeszła. Mimo to przenieść? [t = tak, n = wyrzuć kopię, Enter = zdecyduję później] "),
+    "later": ("The copy stays open. Continue: stunttux, move it: stunttux apply, throw away: stunttux discard",
+              "Kopia zostaje otwarta. Dalej: stunttux, przenieś: stunttux apply, wyrzuć: stunttux discard"),
+    "applied": ("Done, the change is on your real system. To take it back: stunttux undo",
+                "Gotowe, zmiana jest w prawdziwym systemie. Żeby ją cofnąć: stunttux undo"),
+    "discarded": ("The copy is gone. Your real system was not changed.",
+                  "Kopia wyrzucona. W prawdziwym systemie nic się nie zmieniło."),
+    "undone": ("Taken back.", "Cofnięte."), "kept": ("Left in place", "Zostało na miejscu"),
+    "no_history": ("No changes yet.", "Nie ma jeszcze żadnych zmian."),
+    "closed": ("No copy is open.", "Żadna kopia nie jest otwarta."),
+    "open": ("A copy is open since {t}, commands run in it: {n}.",
+             "Kopia jest otwarta od {t}, wykonane w niej polecenia: {n}."),
+    "ready": ("This computer can run stunttux.", "Ten komputer poradzi sobie ze stunttux."),
+    "step_saving": ("Saving what is there now, so it can be taken back...",
+                    "Zapisuję obecny stan, żeby dało się go przywrócić..."),
+    "step_packages": ("Installing programs...", "Instaluję programy..."),
+    "step_files": ("Writing settings...", "Zapisuję ustawienia..."),
+    "step_services": ("Starting services and checking...", "Uruchamiam usługi i sprawdzam..."),
+    "step_rollback": ("Something stopped working, putting everything back...",
+                      "Coś przestało działać, przywracam wszystko..."),
+    "installed": ("Installed. Type stunttux anywhere.", "Zainstalowane. Wpisz stunttux w dowolnym miejscu."),
+    "removed": ("Removed.", "Usunięte."),
+}
+STATE = {"applied": ("applied", "przeniesione"), "undone": ("taken back", "cofnięte"),
+         "rolled_back": ("failed, put back", "nie wyszło, przywrócone"), "applying": ("interrupted", "przerwane")}
+ACTION = {"install": ("new", "nowy"), "remove": ("removed", "usunięty"), "upgrade": ("newer", "nowszy"),
+          "downgrade": ("older", "starszy"), "add": ("new", "nowy"), "change": ("changed", "zmieniony"),
+          "delete": ("deleted", "usunięty"), "start": ("starts", "startuje"), "restart": ("restarts", "restartuje się"),
+          "reload": ("reloads", "wczytuje ustawienia"), "stop": ("stops", "zatrzymuje się")}
+
+HELP = ("""stunttux: try a change on a copy of your Linux, keep it only if it works
+
+  stunttux                      open the copy and change things by hand
+  stunttux COMMAND...           run one command in the copy, check it, then decide
+                                for example: stunttux apt install nginx
+
+  stunttux review               check the copy and show what changed
+      --http URL  --port N  --command "..."   also check this
+      --no-reboot                             don't restart the copy
+  stunttux apply                move the change to your real system
+  stunttux discard              throw the copy away
+  stunttux undo [ID]            take a moved change back
+  stunttux history              changes moved so far
+  stunttux status               is a copy open
+  stunttux put FILE PLACE       copy your own file into the copy
+  stunttux run -- COMMAND       only run, no questions
+  stunttux doctor               can this computer do it
+  sudo stunttux install         put stunttux in /usr/local (uninstall removes it)
+
+  Add --json for output meant for programs.""",
+        """stunttux: wypróbuj zmianę na kopii swojego Linuxa i zostaw ją tylko wtedy, gdy działa
+
+  stunttux                      otwórz kopię i zmieniaj w niej, co chcesz
+  stunttux POLECENIE...         wykonaj jedno polecenie w kopii, sprawdź i zdecyduj
+                                na przykład: stunttux apt install nginx
+
+  stunttux review               sprawdź kopię i pokaż, co się zmieniło
+      --http URL  --port N  --command "..."   sprawdź też to
+      --no-reboot                             nie uruchamiaj kopii ponownie
+  stunttux apply                przenieś zmianę do prawdziwego systemu
+  stunttux discard              wyrzuć kopię
+  stunttux undo [ID]            cofnij przeniesioną zmianę
+  stunttux history              dotychczas przeniesione zmiany
+  stunttux status               czy kopia jest otwarta
+  stunttux put PLIK MIEJSCE     skopiuj swój plik do kopii
+  stunttux run -- POLECENIE     tylko wykonaj, bez pytań
+  stunttux doctor               czy ten komputer sobie poradzi
+  sudo stunttux install         wgraj stunttux do /usr/local (uninstall usuwa)
+
+  Z --json odpowiedź jest dla programów.""")
+
+
+def t(key, **values):
+    return TEXT[key][PL].format(**values)
+
+
+def help_text():
+    return HELP[PL]
+
+
+def color(code, text, stream=sys.stdout):
+    return f"\033[{code}m{text}\033[0m" if stream.isatty() and not os.environ.get("NO_COLOR") else text
+
+
+def info(text):
+    try:
+        print(color("2", text, sys.stderr), file=sys.stderr, flush=True)
+    except OSError:
+        pass  # nobody is listening any more, the work goes on
+
+
+def review(data):
+    out = []
+
+    def part(title, rows):
+        if rows:
+            out.append("\n" + color("1", title))
+            out.extend("  " + row for row in rows)
+
+    if data["empty"] and not data["left_behind"]:
+        print(t("nothing"))
+        return
+    word = lambda a: ACTION[a][PL]  # noqa: E731
+    rows = []
+    for p in data["packages"][:40]:
+        version = f"{p['from']} -> {p['to']}" if p["from"] and p["to"] else p["to"] or p["from"]
+        rows.append(f"{word(p['action']):<9} {p['name']}  {color('2', version)}")
+    if len(data["packages"]) > 40:
+        rows.append(f"... +{len(data['packages']) - 40}")
+    part(t("packages"), rows)
+    rows = []
+    for f in data["files"]:
+        rows.append(f"{word(f['action']):<10} {f['path']}")
+        if f["action"] == "change" and len(data["files"]) <= 12:
+            for line in f["diff"].splitlines()[:24]:
+                if not line.startswith(("---", "+++", "@@")):
+                    rows.append("    " + color({"+": "32", "-": "31"}.get(line[:1], "2"), line))
+    part(t("files"), rows)
+    part(t("services"), [f"{word(s['action'])}: {s['name']}" for s in data["services"]])
+    part(t("users"), data["users"])
+    part(t("left"), [f"{x['what']}: {x['why']}" for x in data["left_behind"]])
+    part(t("warnings"), data["warnings"])
+    part(t("checks"), [f"{color('32', 'OK ') if c['ok'] else color('31', 'NO ')} {c['name']}: {c['detail']}"
+                       for c in data["checks"]])
+    print("\n".join(out).strip("\n") + "\n")
