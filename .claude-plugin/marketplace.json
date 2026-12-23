@@ -1,0 +1,14 @@
+{
+  "name": "stunttux",
+  "description": "stunttux: a stunt double for your Linux system.",
+  "owner": { "name": "Kinetixia", "email": "kinetixia@proton.me" },
+  "plugins": [
+    {
+      "name": "stunttux",
+      "source": "./",
+      "description": "Claude tries changes to your Linux in a copy first. You see what will change and say yes once.",
+      "version": "0.1.0",
+      "category": "productivity"
+    }
+  ]
+}

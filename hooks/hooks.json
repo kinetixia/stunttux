@@ -1,0 +1,8 @@
+{
+  "description": "Tries system changes in a copy first and asks once before the real system changes. Set STUNTTUX=off to turn it off.",
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/plugin/hook.py"], "timeout": 30 }] }],
+    "PreToolUse": [{ "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/plugin/hook.py"], "timeout": 30 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/plugin/hook.py"], "timeout": 30 }] }]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "stunttux",
+  "displayName": "stunttux",
+  "version": "0.1.0",
+  "description": "Claude tries changes to your Linux in a copy first. You see what will change and say yes once.",
+  "author": { "name": "Kinetixia", "email": "kinetixia@proton.me" },
+  "repository": "https://github.com/kinetixia/stunttux",
+  "license": "MIT",
+  "keywords": ["linux", "ubuntu", "debian", "sandbox", "undo", "apt", "systemd", "safety"]
+}
