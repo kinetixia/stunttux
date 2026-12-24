@@ -54,7 +54,7 @@ elif verb == "review":
          checks=[{"name": "nginx.service", "ok": True, "detail": ""}, {"name": "http://localhost/", "ok": not state.get("failing"), "detail": "answers 200"}],
          packages=[{"name": "nginx", "action": "install", "from": None, "to": "1.24.0", "manual": True},
                    {"name": "nginx-common", "action": "install", "from": None, "to": "1.24.0", "manual": False}, {"name": "libssl3", "action": "upgrade", "from": "3.0.1", "to": "3.0.2"}],
-         files=[{"path": "/etc/nginx/nginx.conf", "action": "change", "diff": "-a\n+b"}], services=[{"name": "nginx", "action": "start"}],
+         files=[{"path": "/etc/nginx/nginx.conf", "action": "change", "diff": "-a\n+b"}], services=[{"name": "nginx", "action": "start", "because": None}, {"name": "php", "action": "restart", "because": "/etc/php.ini"}],
          users=["www-data"], groups=["web"], members=[{"user": "ann", "group": "sudo"}], left_behind=[{"what": "/var/lib/x", "why": "a database"}], warnings=["needs 12 MB\nFiles: none"])
 elif verb == "apply":
     if args[args.index("--expect") + 1] != state["fingerprint"]:

@@ -82,8 +82,8 @@ def when(value):
     return clean(value or "", 40)
 
 
-def some(items):
-    items = [clean(item, 80) for item in items]
+def some(items, limit=80):
+    items = [clean(item, limit) for item in items]
     text = ", ".join(items[:SHOWN])
     return text + (", " + say("more", len(items) - SHOWN) if len(items) > SHOWN else "")
 
@@ -127,10 +127,14 @@ def consent(review):
     rights = ["%s (%s)" % (clean(row.get("path"), 80), clean(row.get("rights"), 60)) for row in files if row.get("rights")]
     if rights:
         lines.append("%s: %s" % (say("rights"), some(rights)))
-    services = ["%s (%s)" % (clean(row.get("name"), 60), say(row["action"]) if row.get("action") in ("start", "restart", "reload", "stop") else clean(row.get("action")))
-                for row in rows(review, "services")]
+    services = []
+    for row in rows(review, "services"):
+        action = row.get("action")
+        action = say(action) if action in ("start", "restart", "reload", "stop") else clean(action)
+        cause = ": " + clean(row["because"], 80) if row.get("because") else ""
+        services.append("%s (%s%s)" % (clean(row.get("name"), 60), action, cause))
     if services:
-        lines.append("%s: %s" % (say("services"), some(services)))
+        lines.append("%s: %s" % (say("services"), some(services, 160)))
     users = [user if isinstance(user, str) else user.get("name") for user in review.get("users") or []]
     if users:
         lines.append("%s: %s" % (say("users"), some(users)))

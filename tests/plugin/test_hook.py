@@ -97,7 +97,7 @@ class Hook(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "ask")
         self.assertNotIn("run_in_background", out["updatedInput"])
         window = out["permissionDecisionReason"]
-        for text in ("Installs: nginx + 1 needed for it", "libssl3 3.0.1 → 3.0.2", "/etc/nginx/nginx.conf", "nginx (start)", "www-data", "ann → sudo", "2 of 2", "/var/lib/x (a database)"):
+        for text in ("Installs: nginx + 1 needed for it", "libssl3 3.0.1 → 3.0.2", "/etc/nginx/nginx.conf", "nginx (start), php (restart: /etc/php.ini)", "www-data", "ann → sudo", "2 of 2", "/var/lib/x (a database)"):
             self.assertIn(text, window)
         self.assertIn("Note: needs 12 MB Files: none", window)  # a name from the copy cannot start a line of its own
         subprocess.run(["bash", "-c", out["updatedInput"]["command"]], env=self.env, check=True, capture_output=True)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- A running service restarts after the move when its settings or program changed, and the window says why.
+- The window names what you asked for first and counts the packages it needs. Those are marked as automatic, so `apt autoremove` can clean them up later.
+
 ## 0.1.0
 
 First version, for Ubuntu and Debian.
