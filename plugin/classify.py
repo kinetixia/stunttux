@@ -295,7 +295,8 @@ def describe(command, cwd, context, depth):
         steps.append(Step(kind, name, [first.value] + args, elevated, needs, why, command, safe))
         return steps
 
-    if name == NAME:
+    if name == NAME or (re.fullmatch(r"python[\d.]*|(ba|da)?sh", name) and
+                        os.path.basename(next((a for a in args if not a.startswith("-")), "")) == NAME):
         return step(OWN)
     if first.dynamic:
         return step(SYSTEM if elevated else OTHER)

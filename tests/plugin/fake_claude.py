@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -27,14 +28,14 @@ def as_text(content):
 
 
 class Session:
-    """One run of Claude Code. `plan` holds (tool, input) pairs or closing texts."""
+    """One run of Claude Code. `plan` holds (tool, input) pairs, closing texts, or functions returning one."""
 
     def __init__(self, plugin, plan, mode="default", allowed="", answer=None, env=None, cwd=None):
         self.plugin, self.plan, self.mode, self.allowed = plugin, plan, mode, allowed
         self.answer = answer or (lambda request: True)
         self.extra_env = env or {}
         self.cwd = cwd
-        self.results, self.asked, self.seen = [], [], ""
+        self.results, self.asked, self.seen, self.times = [], [], "", []
         self.output = ""
 
     def serve(self):
@@ -58,10 +59,13 @@ class Session:
                 block = {"type": "text", "text": "ok"}
                 if any(tool.get("name") == "Bash" for tool in body.get("tools") or []):
                     with lock:
+                        session.times.append(time.monotonic())
                         session.seen = json.dumps([body.get("system"), body["messages"]], ensure_ascii=False)
                         session.results = [(bool(p.get("is_error")), as_text(p.get("content"))) for p in tool_results(body["messages"])]
                         if turn["step"] < len(session.plan):
                             step = session.plan[turn["step"]]
+                            if callable(step):
+                                step = step(session)
                             if isinstance(step, str):
                                 block = {"type": "text", "text": step}
                             else:
@@ -106,7 +110,7 @@ class Session:
         top = tempfile.mkdtemp(prefix="stunttux-claude-")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
         env.update(ANTHROPIC_BASE_URL="http://127.0.0.1:%d" % server.server_port, ANTHROPIC_API_KEY="stand-in",
-                   NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", CLAUDE_CONFIG_DIR=os.path.join(top, "config"),
+                   NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1", CLAUDE_CONFIG_DIR=os.path.join(top, "config"),
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", IS_SANDBOX="1", **self.extra_env)
         command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                    "--permission-prompt-tool", "stdio", "--permission-mode", self.mode, "--plugin-dir", self.plugin]

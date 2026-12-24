@@ -98,7 +98,7 @@ def session_start(session):
     if session.is_open():
         status = session.status()
         text += "\nA copy is already open%s%s." % (
-            " since " + words.clean(status["started_at"], 40) if status.get("started_at") else "",
+            " since " + words.when(status["started_at"]) if status.get("started_at") else "",
             ", with changes the real system does not have yet" if status.get("changed") else "")
     session.save()
     answer("SessionStart", additionalContext=text)
@@ -148,6 +148,11 @@ def bash(session):
                     "project work or with things a copy cannot show. Nothing ran. Send the part that changes the system (%s) as a command "
                     "of its own, and write its output to /tmp or nowhere." % words.some(there))
     if decision.where == "bring":
+        copies = [step for step in decision.steps if step.name == "cp" and step.needs]
+        if len(decision.steps) == 1 and copies and len(copies[0].command.words) in (3, 4):
+            place = resolve(copies[0].command.words[-1], decision.cwd or context.cwd, context)
+            return deny("Nothing ran. The stunttux copy cannot see %s. This does the same in the copy: `stunttux put %s %s`" % (
+                words.some(decision.needs), shlex.quote(decision.needs[0]), shlex.quote(place)))
         path = decision.needs[0]
         target = "/tmp/" + (os.path.basename(path) or "files")
         return deny("Nothing ran. This changes the system, so it belongs in the stunttux copy, and the copy cannot see %s. Bring it in "
@@ -208,7 +213,7 @@ def own(session, given, decision, context):
             return deny("The change is still only in the copy, so there is nothing to undo on the real system: `stunttux discard` drops it. "
                         "To undo an earlier change, name it as `stunttux undo ID`, with an ID from `stunttux history`.")
         question = words.undoing(engine.ask("history"), wanted)
-        return send([shlex.quote(value) for value in values] + ["--json"], permissionDecision="ask", permissionDecisionReason=question)
+        return send([shlex.quote(value) for value in values], permissionDecision="ask", permissionDecisionReason=question)
     if verb == "run":
         session.notes.update(touched=True, asked=None)
         return send([word.raw for word in args[1:]], additionalContext=MOVED if session.notes.get("told") else MOVED_FIRST)
@@ -222,14 +227,18 @@ def own(session, given, decision, context):
         session.status()
         session.notes["brought"] = (session.notes.get("brought") or [])[-200:] + [target, os.path.join(target, os.path.basename(source))]
         session.notes.update(touched=True, asked=None)
-        return send([shlex.quote(source), shlex.quote(target), "--json"])
+        return send([shlex.quote(source), shlex.quote(target)])
+    if verb in ("install", "uninstall"):
+        return send([], permissionDecision="ask", permissionDecisionReason=words.say("installer"))
+    if verb not in ("status", "history", "doctor", "discard", "review", "start", "help", "version", "--help", "-h", "--version"):
+        return deny("stunttux knows run, put, status, review, apply, discard, history and undo here. To run a program in the copy: "
+                    "`stunttux run -- COMMAND`. Nothing ran.")
     if verb == "discard":
         session.notes.update(touched=False, asked=None, brought=[])
-    plain = {"status", "history", "doctor", "discard", "review"}
     local = all(LOOPBACK.search(values[at + 1]) for at, value in enumerate(values[:-1]) if value == "--http")
-    quiet = verb in plain and "--command" not in values and not any(value.startswith("--command=") for value in values) and local
+    quiet = "--command" not in values and not any(value.startswith("--command=") for value in values) and local
     allowed = {"permissionDecision": "allow", "permissionDecisionReason": "Does not touch the real system"} if quiet else {}
-    send([shlex.quote(value) for value in values] + (["--json"] if verb in plain else []), **allowed)
+    send([shlex.quote(value) for value in values], **allowed)
 
 
 def apply(session, send):
@@ -243,7 +252,7 @@ def apply(session, send):
         return deny("The copy has not been reviewed since its last command. `stunttux review` checks it, and `stunttux apply` can follow. "
                     "Nothing was applied.")
     session.notes["asked"] = str(review["fingerprint"])
-    send(["--expect", shlex.quote(str(review["fingerprint"])), "--json"],
+    send(["--expect", shlex.quote(str(review["fingerprint"]))],
          permissionDecision="ask", permissionDecisionReason=words.consent(review))
 
 

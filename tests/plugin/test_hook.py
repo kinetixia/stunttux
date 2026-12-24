@@ -91,12 +91,13 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.bash("stunttux apply")["permissionDecision"], "deny")
         out, done = self.follow("stunttux review --http http://localhost/")
         self.assertEqual(out["permissionDecision"], "allow")
-        self.assertTrue(json.loads(done.stdout)["ok"])
+        self.assertNotIn("--json", out["updatedInput"]["command"])
+        self.assertEqual(done.returncode, 0)
         out = self.bash("stunttux apply", run_in_background=True)
         self.assertEqual(out["permissionDecision"], "ask")
         self.assertNotIn("run_in_background", out["updatedInput"])
         window = out["permissionDecisionReason"]
-        for text in ("Installs: nginx", "libssl3 3.0.1 → 3.0.2", "/etc/nginx/nginx.conf", "nginx (start)", "www-data", "2 of 2", "/var/lib/x (a database)"):
+        for text in ("Installs: nginx (+1 they need)", "libssl3 3.0.1 → 3.0.2", "/etc/nginx/nginx.conf", "nginx (start)", "www-data", "ann → sudo", "2 of 2", "/var/lib/x (a database)"):
             self.assertIn(text, window)
         self.assertIn("Note: needs 12 MB Files: none", window)  # a name from the copy cannot start a line of its own
         subprocess.run(["bash", "-c", out["updatedInput"]["command"]], env=self.env, check=True, capture_output=True)
@@ -130,7 +131,8 @@ class Hook(unittest.TestCase):
         for command in ("stunttux review && stunttux apply", "echo y | stunttux apply", "x=$(stunttux apply)", "stunttux $V",
                         "npm test; stunttux apply", "for i in 1; do stunttux undo; done; ls"):
             self.assertEqual(self.bash(command).get("permissionDecision"), "deny", command)
-        for command in ("stunttux apply", "sudo stunttux apply", "%s apply --expect f1" % self.cli, "sudo -n %s apply --json" % self.cli, "timeout 9 stunttux apply 2>&1", "bash -c 'stunttux apply'"):
+        self.assertEqual(self.bash("stunttux apt install x")["permissionDecision"], "deny")
+        for command in ("python3 -I %s apply" % self.cli, "stunttux apply", "sudo stunttux apply", "%s apply --expect f1" % self.cli, "sudo -n %s apply --json" % self.cli, "timeout 9 stunttux apply 2>&1", "bash -c 'stunttux apply'"):
             self.assertEqual(self.bash(command).get("permissionDecision"), "ask", command)
 
     def test_user_rules_hold(self):
@@ -147,7 +149,8 @@ class Hook(unittest.TestCase):
 
     def test_bringing_a_file(self):
         open(os.path.join(self.shop, "site.conf"), "w").close()
-        self.assertIn("stunttux put", self.bash("sudo cp site.conf /etc/nginx/")["permissionDecisionReason"])
+        self.assertIn("stunttux put %s /etc/nginx`" % os.path.join(self.shop, "site.conf"), self.bash("sudo cp site.conf /etc/nginx/")["permissionDecisionReason"])
+        self.assertIn("stunttux put", self.bash("sudo cp site.conf /etc/nginx/ && sudo nginx -t")["permissionDecisionReason"])
         out, _ = self.follow("stunttux put site.conf /etc/nginx/site.conf")
         self.assertNotIn("permissionDecision", out)
         self.assertIn("put %s /etc/nginx/site.conf" % os.path.join(self.shop, "site.conf"), out["updatedInput"]["command"])

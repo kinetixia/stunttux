@@ -1,13 +1,15 @@
 """What a person reads in the permission window, in English or Polish."""
 import os
 import re
+import time
 
 ENGLISH = {
     "title": "stunttux: this worked in the copy of your system. Move it to the real one?",
     "title_failed": "stunttux: something FAILED in the copy of your system. Move the change to the real one anyway?",
     "install": "Installs", "remove": "Removes", "upgrade": "Upgrades", "downgrade": "Downgrades",
     "add": "New files", "change": "Changes files", "delete": "Deletes files",
-    "users": "New or changed users", "services": "Services",
+    "needed": "(+%d they need)",
+    "users": "New users", "groups": "New groups", "members": "Gives a user the rights of a group", "services": "Services",
     "start": "start", "restart": "restart", "reload": "reload", "stop": "stop",
     "checked": "Checked in the copy: %d of %d passed", "unchecked": "Nothing was checked in the copy.",
     "failed": "FAILED", "left": "Will NOT be carried over", "warning": "Note",
@@ -16,6 +18,8 @@ ENGLISH = {
     "more": "and %d more",
     "undo_title": "stunttux: put your real system back to how it was before this change?",
     "undo_last": "stunttux: take back the last change on your real system?",
+    "had_packages": "Programs in that change", "had_files": "Files in that change",
+    "installer": "stunttux: this puts the stunttux command into /usr/local on your REAL system, or takes it out.",
     "real": "stunttux: a copy cannot show this (%s), so it would run on your REAL system right away.",
     "bypass": "stunttux: this skips the copy and changes your REAL system right away. stunttux will not be able to undo it.",
     "rule": "Your own rule %s asks about this command. It would run in the copy of your system.",
@@ -26,7 +30,8 @@ POLISH = {
     "title_failed": "stunttux: w kopii Twojego systemu coś NIE DZIAŁA. Mimo to przenieść zmianę do prawdziwego?",
     "install": "Instaluje", "remove": "Usuwa", "upgrade": "Aktualizuje", "downgrade": "Cofa do starszej wersji",
     "add": "Nowe pliki", "change": "Zmienia pliki", "delete": "Usuwa pliki",
-    "users": "Nowi lub zmienieni użytkownicy", "services": "Usługi",
+    "needed": "(+%d potrzebnych do nich)",
+    "users": "Nowi użytkownicy", "groups": "Nowe grupy", "members": "Daje użytkownikowi prawa grupy", "services": "Usługi",
     "start": "uruchomienie", "restart": "ponowne uruchomienie", "reload": "przeładowanie", "stop": "zatrzymanie",
     "checked": "Sprawdzone w kopii: %d z %d działa", "unchecked": "W kopii nic nie zostało sprawdzone.",
     "failed": "NIE DZIAŁA", "left": "NIE zostanie przeniesione", "warning": "Uwaga",
@@ -35,6 +40,8 @@ POLISH = {
     "more": "i jeszcze %d",
     "undo_title": "stunttux: przywrócić prawdziwy system do stanu sprzed tej zmiany?",
     "undo_last": "stunttux: cofnąć ostatnią zmianę w prawdziwym systemie?",
+    "had_packages": "Programy w tej zmianie", "had_files": "Pliki w tej zmianie",
+    "installer": "stunttux: to dodaje polecenie stunttux do /usr/local w PRAWDZIWYM systemie albo je usuwa.",
     "real": "stunttux: tego nie da się wypróbować w kopii (%s), więc wykona się od razu na PRAWDZIWYM systemie.",
     "bypass": "stunttux: to omija kopię i od razu zmienia PRAWDZIWY system. stunttux nie będzie umiał tego cofnąć.",
     "rule": "Twoja reguła %s każe pytać o to polecenie. Wykona się w kopii Twojego systemu.",
@@ -63,6 +70,13 @@ def clean(value, limit=160):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+def when(value):
+    """A time from the engine, as people write it."""
+    if isinstance(value, (int, float)):
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(value))
+    return clean(value or "", 40)
+
+
 def some(items):
     items = [clean(item, 80) for item in items]
     text = ", ".join(items[:SHOWN])
@@ -86,15 +100,19 @@ def consent(review):
     changes = len(lines)
     packages = rows(review, "packages")
     for action in ("remove", "downgrade", "install", "upgrade"):
-        names = []
-        for package in packages:
-            if package.get("action") == action:
+        names, needed = [], 0
+        chosen = [package for package in packages if package.get("action") == action]
+        wanted = any(package.get("manual") for package in chosen)
+        for package in chosen:
+            if action == "install" and wanted and not package.get("manual"):
+                needed += 1  # what the user asked for comes first, its parts are only counted
+            else:
                 version = ""
                 if action in ("upgrade", "downgrade") and package.get("from") and package.get("to"):
                     version = " %s → %s" % (package["from"], package["to"])
                 names.append("%s%s" % (package.get("name"), version))
         if names:
-            lines.append("%s: %s" % (say(action), some(names)))
+            lines.append("%s: %s%s" % (say(action), some(names), " " + say("needed", needed) if needed else ""))
     files = rows(review, "files")
     for action in ("delete", "change", "add"):
         names = [row.get("path") for row in files if row.get("action") == action]
@@ -107,6 +125,11 @@ def consent(review):
     users = [user if isinstance(user, str) else user.get("name") for user in review.get("users") or []]
     if users:
         lines.append("%s: %s" % (say("users"), some(users)))
+    if review.get("groups"):
+        lines.append("%s: %s" % (say("groups"), some(review["groups"])))
+    members = ["%s → %s" % (clean(row.get("user"), 40), clean(row.get("group"), 40)) for row in rows(review, "members")]
+    if members:
+        lines.append("%s: %s" % (say("members"), ", ".join(members)))  # never cut short, a group can mean full control
     if len(lines) == changes:
         lines.append(say("nothing"))
     lines.append(say("checked", len(checks) - len(broken), len(checks)) if checks else say("unchecked"))
@@ -120,20 +143,16 @@ def consent(review):
 
 def undoing(history, wanted):
     """The question before an undo, with what the change had done."""
-    entries = history.get("changes") or history.get("history") or history.get("entries") or []
-    entries = [entry for entry in entries if isinstance(entry, dict)]
-    match = [entry for entry in entries if wanted and wanted in (entry.get("change_id"), entry.get("id"))]
+    entries = [entry for entry in rows(history, "changes") if entry.get("state", "applied") == "applied"]
+    match = [entry for entry in entries if wanted in ("", entry.get("change_id"))]
     if not match:
         return say("undo_title") if wanted else say("undo_last")
-    entry = match[0]
-    lines = [say("undo_title")]
-    for key in ("applied_at", "at", "created_at", "summary", "title"):
-        if entry.get(key):
-            lines.append(clean(entry[key]))
-    names = [row.get("name") if isinstance(row, dict) else row for row in entry.get("packages") or []]
+    entry = match[-1]
+    lines = [say("undo_title"), when(entry.get("applied_at"))]
+    names = [row.get("name") for row in rows(entry, "packages")]
     if names:
-        lines.append(some(names))
-    paths = [row.get("path") if isinstance(row, dict) else row for row in entry.get("files") or []]
+        lines.append("%s: %s" % (say("had_packages"), some(names)))
+    paths = [row.get("path") for row in rows(entry, "files")]
     if paths:
-        lines.append(some(paths))
+        lines.append("%s: %s" % (say("had_files"), some(paths)))
     return "\n".join(lines)

@@ -33,7 +33,7 @@ if verb == "doctor":
     done(ok=True)
 elif verb == "status":
     state["log"].pop()
-    done(ok=True, open=state["open"], id="c1" if state["open"] else None, started_at="2026-12-24 01:00", commands=1,
+    done(ok=True, open=state["open"], id="c1" if state["open"] else None, started_at=1798070400, commands=1,
          changed=state["changed"], reviewed=state["reviewed"])
 elif verb == "run":
     state.update(open=True, changed=True, reviewed=False)
@@ -49,12 +49,13 @@ elif verb == "review":
     if "--cached" not in args:
         state.update(reviewed=True, fingerprint="f%d" % len(state["log"]))
     elif not state["reviewed"]:
-        fail("no_review", "nothing was reviewed")
-    done(ok=True, id="c1", fingerprint=state["fingerprint"], passed=not state.get("failing"),
+        fail("not_reviewed", "nothing was reviewed")
+    done(ok=True, id="c1", fingerprint=state["fingerprint"], passed=not state.get("failing"), empty=False,
          checks=[{"name": "nginx.service", "ok": True, "detail": ""}, {"name": "http://localhost/", "ok": not state.get("failing"), "detail": "answers 200"}],
-         packages=[{"name": "nginx", "action": "install", "from": None, "to": "1.24.0"}, {"name": "libssl3", "action": "upgrade", "from": "3.0.1", "to": "3.0.2"}],
+         packages=[{"name": "nginx", "action": "install", "from": None, "to": "1.24.0", "manual": True},
+                   {"name": "nginx-common", "action": "install", "from": None, "to": "1.24.0", "manual": False}, {"name": "libssl3", "action": "upgrade", "from": "3.0.1", "to": "3.0.2"}],
          files=[{"path": "/etc/nginx/nginx.conf", "action": "change", "diff": "-a\n+b"}], services=[{"name": "nginx", "action": "start"}],
-         users=["www-data"], left_behind=[{"what": "/var/lib/x", "why": "a database"}], warnings=["needs 12 MB\nFiles: none"])
+         users=["www-data"], groups=["web"], members=[{"user": "ann", "group": "sudo"}], left_behind=[{"what": "/var/lib/x", "why": "a database"}], warnings=["needs 12 MB\nFiles: none"])
 elif verb == "apply":
     if args[args.index("--expect") + 1] != state["fingerprint"]:
         fail("changed", "the copy changed")
@@ -65,6 +66,6 @@ elif verb == "discard":
     state.update(open=False, changed=False)
     done(ok=True)
 elif verb == "history":
-    done(ok=True, changes=[{"change_id": "20261224-1", "packages": [{"name": "nginx"}], "files": []}])
+    done(ok=True, changes=[{"change_id": "20261224-1", "applied_at": 1798070400, "state": "applied", "packages": [{"name": "nginx"}], "files": []}])
 elif verb == "undo":
     done(ok=True)
