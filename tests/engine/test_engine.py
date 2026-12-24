@@ -50,6 +50,7 @@ def web_server(h):
     r = h.ask("review", "--http", "http://localhost:8099/", "--port", "8099", "--command", "curl -sf localhost:8099 | grep hello")
     assert r["passed"], r["checks"]
     assert {"nginx", "nginx-light"} <= names(r, "packages")
+    assert {p["name"] for p in r["packages"] if p["manual"]} == {"nginx-light"}, r["packages"]
     assert {"name": "nginx.service", "action": "start"} in r["services"], r["services"]
     assert "/var/www/html/index.html" in names(r, "files", "path")
     same(before, h.picture(), "the real system while the copy was used")
@@ -57,6 +58,8 @@ def web_server(h):
     a = h.ask("apply", "--expect", r["fingerprint"])
     assert a["ok"], a
     assert h.sh("curl -s localhost:8099").out == "hello\n"
+    needed = {p["name"] for p in r["packages"] if not p["manual"]}
+    assert "nginx-common" in needed and needed <= {n.split(":")[0] for n in h.sh("apt-mark showauto").out.split()}, needed
     assert h.ask("status")["open"] is False
     u = h.ask("undo")
     assert u["ok"], u

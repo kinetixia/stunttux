@@ -45,9 +45,17 @@ def present(status=STATUS_FILE):
     return out
 
 
-def automatic(states=AUTO_FILE):
-    return {f"{r['Package']}:{r.get('Architecture', '')}" for r in _records(states)
-            if r.get("Auto-Installed") == "1"}
+def automatic(known, states=AUTO_FILE):
+    """Packages that came only because others needed them, named as in `known`.
+
+    apt files packages for every architecture under the computer's own one, dpkg under "all".
+    """
+    out = set()
+    for r in _records(states):
+        if r.get("Auto-Installed") == "1":
+            name = f"{r['Package']}:{r.get('Architecture', '')}"
+            out.add(name if name in known else f"{r['Package']}:all")
+    return out & known.keys()
 
 
 def newer(a, b):

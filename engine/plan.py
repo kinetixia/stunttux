@@ -230,9 +230,9 @@ def build(folder, state):
            for p in changes):
         warnings.append("Settings of the kernel, devices or disks were changed. They can't be tested in the copy "
                         "and may need a restart of the computer.")
-    marks_old = packages.automatic(f"{folder}/base/extended_states")
+    marks_old = packages.automatic(old, f"{folder}/base/extended_states")
     states = _merged(folder, "/var/lib/apt/extended_states")
-    marks_new = packages.automatic(states) if states else marks_old
+    marks_new = packages.automatic(new, states or f"{folder}/base/extended_states")
     plan = {
         "packages": changed, "debs": debs, "missing": missing,
         "auto": sorted((marks_new - marks_old) & new.keys()),
