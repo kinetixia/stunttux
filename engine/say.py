@@ -14,7 +14,12 @@ TEXT = {
                   "Uruchamiam kopię ponownie i sprawdzam, czy wszystko nadal działa..."),
     "nothing": ("Nothing was changed in the copy.", "W kopii nic się nie zmieniło."),
     "packages": ("Programs", "Programy"), "files": ("Settings and files", "Ustawienia i pliki"),
-    "services": ("Services", "Usługi"), "users": ("New accounts", "Nowe konta"),
+    "services": ("Services", "Usługi"), "users": ("Accounts", "Konta"),
+    "new_user": ("new account {n}", "nowe konto {n}"), "new_group": ("new group {n}", "nowa grupa {n}"),
+    "member": ("{u} joins the group {g}", "{u} dołącza do grupy {g}"),
+    "mark_manual": ("stays when nothing needs it: {n}", "zostaje, nawet gdy nic go nie potrzebuje: {n}"),
+    "mark_auto": ("may go when nothing needs it: {n}", "może zniknąć, gdy nic go nie potrzebuje: {n}"),
+    "purge": ("with its settings", "razem z ustawieniami"),
     "left": ("Will NOT be carried over", "NIE zostanie przeniesione"), "warnings": ("Careful", "Uwaga"),
     "checks": ("Checks", "Sprawdzenia"),
     "ask": ("Move this to your real system? [y = yes, n = throw the copy away, Enter = decide later] ",
@@ -44,7 +49,8 @@ TEXT = {
     "removed": ("Removed.", "Usunięte."),
 }
 STATE = {"applied": ("applied", "przeniesione"), "undone": ("taken back", "cofnięte"),
-         "rolled_back": ("failed, put back", "nie wyszło, przywrócone"), "applying": ("interrupted", "przerwane")}
+         "rolled_back": ("failed, put back", "nie wyszło, przywrócone"), "applying": ("interrupted", "przerwane"),
+         "expired": ("kept for good", "już na stałe")}
 ACTION = {"install": ("new", "nowy"), "remove": ("removed", "usunięty"), "upgrade": ("newer", "nowszy"),
           "downgrade": ("older", "starszy"), "add": ("new", "nowy"), "change": ("changed", "zmieniony"),
           "delete": ("deleted", "usunięty"), "start": ("starts", "startuje"), "restart": ("restarts", "restartuje się"),
@@ -111,7 +117,20 @@ def info(text):
         pass  # nobody is listening any more, the work goes on
 
 
+def plain(value):
+    """File names and contents come from the copy. They must not move the cursor or hide lines."""
+    if isinstance(value, str):
+        return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in value)
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: plain(v).replace("\n", "?") if k in ("path", "name", "what", "user", "group") else plain(v)
+                for k, v in value.items()}
+    return value
+
+
 def review(data):
+    data = plain(data)
     out = []
 
     def part(title, rows):
@@ -126,20 +145,24 @@ def review(data):
     rows = []
     for p in data["packages"][:40]:
         version = f"{p['from']} -> {p['to']}" if p["from"] and p["to"] else p["to"] or p["from"]
-        rows.append(f"{word(p['action']):<9} {p['name']}  {color('2', version)}")
+        rows.append(f"{word(p['action']):<9} {p['name']}  {color('2', version)}"
+                    + (f"  ({t('purge')})" if p["purge"] else ""))
     if len(data["packages"]) > 40:
-        rows.append(f"... +{len(data['packages']) - 40}")
+        rest = [p for p in data["packages"][40:]]
+        rows.append(f"... +{len(rest)}: " + ", ".join(p["name"] for p in rest))
+    rows += [t("mark_manual" if m["manual"] else "mark_auto", n=m["name"]) for m in data["marks"]]
     part(t("packages"), rows)
     rows = []
     for f in data["files"]:
-        rows.append(f"{word(f['action']):<10} {f['path']}")
-        if f["action"] == "change" and len(data["files"]) <= 12:
+        rows.append(f"{word(f['action']):<10} {f['path']}" + (f"  ({f['rights']})" if f["rights"] else ""))
+        if f["action"] == "change" and len(data["files"]) <= 12 or f["path"].startswith("/etc/sudoers"):
             for line in f["diff"].splitlines()[:24]:
                 if not line.startswith(("---", "+++", "@@")):
                     rows.append("    " + color({"+": "32", "-": "31"}.get(line[:1], "2"), line))
     part(t("files"), rows)
     part(t("services"), [f"{word(s['action'])}: {s['name']}" for s in data["services"]])
-    part(t("users"), data["users"])
+    part(t("users"), [t("new_user", n=n) for n in data["users"]] + [t("new_group", n=n) for n in data["groups"]]
+         + [t("member", u=m["user"], g=m["group"]) for m in data["members"]])
     part(t("left"), [f"{x['what']}: {x['why']}" for x in data["left_behind"]])
     part(t("warnings"), data["warnings"])
     part(t("checks"), [f"{color('32', 'OK ') if c['ok'] else color('31', 'NO ')} {c['name']}: {c['detail']}"

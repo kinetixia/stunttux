@@ -35,6 +35,16 @@ def installed(status=STATUS_FILE):
             if r.get("Status", "").endswith(" installed") and "Version" in r}
 
 
+def present(status=STATUS_FILE):
+    """Like installed, but half-installed packages count too, with None as their version."""
+    out = {}
+    for r in _records(status):
+        state = r.get("Status", "").split(" ")[-1]
+        if state not in ("not-installed", "config-files", ""):
+            out[f"{r['Package']}:{r.get('Architecture', '')}"] = r.get("Version") if state == "installed" else None
+    return out
+
+
 def automatic(states=AUTO_FILE):
     return {f"{r['Package']}:{r.get('Architecture', '')}" for r in _records(states)
             if r.get("Auto-Installed") == "1"}
@@ -171,6 +181,20 @@ def change(install=(), remove=(), purge=()):
         raise Fail("packages_failed", tail)
 
 
+def force(install=(), remove=(), purge=()):
+    """After an interruption apt refuses to work, so dpkg puts the exact old state back."""
+    flags = ["--force-confold", "--force-confdef", "--force-downgrade", "--force-depends", "--force-remove-reinstreq",
+             "--force-hold", "--force-remove-essential", "--force-overwrite"]
+    out = ""
+    for argv in (["-i", *install] if install else None, ["--purge", *purge] if purge else None,
+                 ["--remove", *remove] if remove else None, ["--configure", "-a"]):
+        if argv:
+            done = sh(["dpkg", *flags, *argv], env=APT_ENV, timeout=3600)
+            out += done.stdout + done.stderr if done.returncode else ""
+    if sh(["dpkg", "--audit"]).stdout.strip() or sh(["apt-get", "check", "-qq"]).returncode:
+        raise Fail("packages_failed", "\n".join(out.strip().splitlines()[-15:]))
+
+
 def set_marks(auto=(), manual=()):
     if auto:
         sh(["apt-mark", "auto", *auto])
@@ -200,15 +224,14 @@ def purge_is_safe(name, root="/"):
 
 
 def owned_paths(info_dirs):
-    """Every path that a package put on disk, with /bin and friends spelled as /usr/bin."""
-    owned, seen = {}, set()
+    """Every path that a package puts on disk, before or after the change, with /bin and friends spelled as /usr/bin."""
+    owned = {}
     for folder in info_dirs:
         if not os.path.isdir(folder):
             continue
         for entry in os.listdir(folder):
-            if not entry.endswith(".list") or entry in seen:
+            if not entry.endswith(".list"):
                 continue
-            seen.add(entry)
             if describe(os.path.join(folder, entry))["type"] != "file":
                 continue
             package = entry[:-5].split(":")[0]

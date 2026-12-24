@@ -1,6 +1,7 @@
 """The command line, for people and for programs."""
 import array
 import base64
+import fcntl
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ COMMANDS = {"start", "run", "put", "status", "review", "apply", "discard", "undo
             "install", "uninstall", "help", "version"}
 PROGRAM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cli", "stunttux")
 HOME = "/usr/local/lib/stunttux"
+KEEP = 10
 
 
 class Options:
@@ -133,7 +135,7 @@ def ask(request, fds=(), sock=None):
     return answer
 
 
-def as_root(argv):
+def as_root(argv, shown=None):
     """Run this program again with admin rights. Never returns when rights are missing."""
     inner = [sys.executable, "-I", PROGRAM, *argv]
     if which("sudo"):
@@ -147,7 +149,7 @@ def as_root(argv):
             return code
         raise Fail("needs_root", "The password window was closed or could not be shown.")
     raise Fail("needs_root", "Admin rights are needed. Type this in a terminal: "
-               f"sudo {PROGRAM} {' '.join(a for a in argv if a != '--json')}")
+               f"sudo {PROGRAM} {shown or ' '.join(a for a in argv if a != '--json')}")
 
 
 def in_background(name, argv):
@@ -182,7 +184,7 @@ def ensure_open(quiet=True):
         problems = [p for p in examine() if p["code"] != "missing_tool"]
         if problems:
             raise Fail(problems[0]["code"], problems[0]["message"])
-        if as_root(["_start", "--quiet", f"--proxies={proxies}"]) != 0:
+        if as_root(["_start", "--quiet", f"--proxies={proxies}"], "start") != 0:
             why = read_json(RUN + "/failed.json") or {"code": "needs_root", "message": "The copy could not be started."}
             raise Fail(why.pop("code"), why.pop("message"), **why)
     if not quiet:
@@ -223,6 +225,8 @@ def open_copy(proxies):
     problems = [p for p in examine() if p["code"] != "missing_tool"]
     if problems:
         raise Fail(problems[0]["code"], problems[0]["message"])
+    if interrupted():
+        raise Fail("interrupted", "The last move was cut off in the middle. Put everything back first: stunttux undo")
     os.makedirs(LIB, 0o711, exist_ok=True)
     os.chmod(LIB, 0o711)
     os.makedirs(RUN, 0o755, exist_ok=True)
@@ -378,6 +382,7 @@ def cmd_apply(argv):
         return as_root(["apply", *argv])
     if not os.environ.get("STUNTTUX_MOVING"):
         return in_background("apply", argv)
+    lock = only_one()  # noqa: F841
     frozen = ask({"do": "freeze"})
     folder = frozen["folder"]
     state = read_json(f"{folder}/state.json")
@@ -400,6 +405,34 @@ def cmd_apply(argv):
     show({"change_id": record["id"]}, as_json, say.t("applied"))
 
 
+def only_one():
+    os.makedirs(RUN, 0o755, exist_ok=True)
+    lock = open(RUN + "/move.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Fail("busy", "Another change is being moved right now.") from None
+    return lock
+
+
+def interrupted():
+    """A move that was cut off in the middle, for example by a power failure."""
+    for name in os.listdir(CHANGES) if os.path.isdir(CHANGES) else []:
+        if (read_json(f"{CHANGES}/{name}/record.json") or {}).get("state") == "applying":
+            return name
+    return None
+
+
+def tidy(summary):
+    """Saved data is only needed while a change can still be taken back: the newest 10."""
+    applied = sorted(n for n, h in summary.items() if h["state"] == "applied")
+    for name in applied[:-KEEP]:
+        summary[name]["state"] = "expired"
+    for name, entry in summary.items():
+        if entry["state"] in ("undone", "rolled_back", "expired"):
+            shutil.rmtree(f"{CHANGES}/{name}", ignore_errors=True)
+
+
 def remember(change=None):
     """Rebuild the short public history from the private records."""
     summary = {h["change_id"]: h for h in read_json(HISTORY, [])}
@@ -414,6 +447,9 @@ def remember(change=None):
                              "packages": [{"name": p["name"].split(":")[0]} for p in record["packages"]],
                              "files": [{"path": f} for f in files[:200]]}
         summary[name]["state"] = record["state"]
+    tidy(summary)
+    if not os.path.isdir(LIB):
+        return
     write_json(HISTORY, sorted(summary.values(), key=lambda h: h["change_id"]), uid=caller())
 
 
@@ -446,11 +482,12 @@ def cmd_undo(argv):
     if not os.environ.get("STUNTTUX_MOVING"):
         return in_background("undo", argv)
     step = (lambda name: None) if as_json else (lambda name: say.info(say.t("step_" + name)))
+    lock = only_one()  # noqa: F841
+    remember()
     try:
         record, left = transfer.undo(opt.rest[0] if opt.rest else None, step)
     finally:
-        if os.path.isdir(LIB):
-            remember()
+        remember()
     text = say.t("undone")
     if left:
         text += "\n" + say.t("kept") + ":\n" + "\n".join(f"  {line}" for line in left)

@@ -14,9 +14,11 @@ Python 3.10 or newer, no other libraries.
 4. **Apply.** The same `.deb` files are installed on the real system, then settings and files are written. Text files
    in `/etc` that you edited meanwhile are merged. If the same lines were changed, nothing is touched. If a service that
    worked stops working, everything is put back.
-5. **Undo.** Settings, files and the previous packages are kept in `/var/lib/stunttux/changes/`.
+5. **Undo.** Settings, files and the previous packages are kept in `/var/lib/stunttux/changes/`,
+   readable by root only, for the newest 10 changes.
 
 `apply` and `undo` work in a unit of their own, so closing the window does not leave the system half done.
+After a power failure in the middle, `stunttux undo` puts everything back.
 
 ## Commands for programs
 
@@ -29,12 +31,12 @@ Add `--json` to every command except `run`. The answer is one object with `ok`. 
 | `status` | `open`, `id`, `started_at`, `commands`, `changed`, `reviewed`. Fast, no password |
 | `run [--cwd DIR] -- CMD...` | Opens a copy when none is open. Passes input, output and the exit code. 125 is an engine error |
 | `put SRC DST` | Copies your file into the copy, read with your own rights |
-| `review [--cached] [--no-reboot] [--http URL] [--port N] [--command "..."]` | `fingerprint`, `passed`, `empty`, `checks`, `packages`, `files`, `services`, `users`, `left_behind`, `warnings` |
+| `review [--cached] [--no-reboot] [--http URL] [--port N] [--command "..."]` | `fingerprint`, `passed`, `empty`, `checks`, `packages`, `files`, `services`, `users`, `groups`, `members`, `marks`, `left_behind`, `warnings` |
 | `apply [--expect FINGERPRINT]` | `change_id` |
 | `discard`, `history`, `undo [ID]` | `discarded`, `changes`, `change_id` and `kept` |
 
 Error codes: `needs_root`, `no_copy`, `not_yours`, `copy_died`, `boot_failed`, `missing_tool`, `not_reviewed`,
-`changed`, `conflict` (with `conflicts`), `missing_packages`, `nothing`, `rolled_back`, `nothing_to_undo`, `usage`,
+`changed`, `conflict` (with `conflicts`), `missing_packages`, `nothing`, `rolled_back`, `interrupted`, `busy`, `nothing_to_undo`, `usage`,
 `internal`, and what `doctor` finds: `unsupported_system`, `no_systemd`, `no_dbus`, `no_diff3`, `no_overlay`, `bad_disk`,
 `disk_full`.
 

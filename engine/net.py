@@ -6,6 +6,7 @@ this proxy. It refuses the computer's own addresses and mail ports.
 """
 import array
 import base64
+import http.client
 import ipaddress
 import os
 import socket
@@ -108,51 +109,98 @@ class Proxy:
     def _serve(self, client):
         remote = None
         try:
-            client.settimeout(60)
-            head = b""
-            while b"\r\n\r\n" not in head:
-                piece = client.recv(65536)
-                if not piece or len(head) > 1 << 18:
-                    return
-                head += piece
-            head, body = head.split(b"\r\n\r\n", 1)
-            lines = head.decode("latin-1").split("\r\n")
-            method, target, version = lines[0].split(" ", 2)
-            if method == "CONNECT":
-                host, _, port = target.rpartition(":")
-                remote, through = self._open("https", host.strip("[]"), int(port))
-                if through:
-                    remote.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{through}\r\n".encode("latin-1"))
-                else:
-                    client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                if body:
-                    remote.sendall(body)
+            client.settimeout(120)
+            stream = client.makefile("rb", 1 << 16)
+            first = stream.readline(1 << 16).decode("latin-1").split()
+            if len(first) != 3:
+                return
+            if first[0] != "CONNECT":
+                self._plain(client, stream, first)
+                return
+            http.client.parse_headers(stream)
+            host, _, port = first[1].rpartition(":")
+            remote, through = self._open("https", host.strip("[]"), int(port))
+            if through:
+                remote.sendall(f"CONNECT {first[1]} HTTP/1.1\r\nHost: {first[1]}\r\n{through}\r\n".encode("latin-1"))
             else:
-                url = urlsplit(target)
-                if url.scheme != "http" or not url.hostname:
-                    raise ValueError("not a web address")
-                remote, through = self._open("http", url.hostname, url.port or 80)
-                where = target if through else (url.path or "/") + (f"?{url.query}" if url.query else "")
-                keep = [line for line in lines[1:]
-                        if line.split(":")[0].lower() not in ("connection", "proxy-connection", "proxy-authorization")]
-                remote.sendall(("\r\n".join([f"{method} {where} {version}", *keep, "Connection: close"])
-                                + "\r\n" + (through or "") + "\r\n").encode("latin-1") + body)
+                client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            client.settimeout(0)
+            try:  # bytes that arrived together with the request
+                early = stream.peek(1)
+            except (BlockingIOError, OSError):
+                early = b""
+            if early:
+                remote.sendall(stream.read1(1 << 16))
             client.settimeout(None)
             remote.settimeout(None)
-            back = threading.Thread(target=_pump, args=(client, remote), daemon=True)
-            back.start()
+            threading.Thread(target=_pump, args=(client, remote), daemon=True).start()
             _pump(remote, client)
-        except (OSError, ValueError) as err:
-            code = "403 Forbidden" if isinstance(err, PermissionError) else "502 Bad Gateway"
-            text = f"stunttux: {err}\n".encode()
-            try:
-                client.sendall(f"HTTP/1.1 {code}\r\nContent-Length: {len(text)}\r\nConnection: close\r\n\r\n".encode() + text)
-            except OSError:
-                pass
+        except (OSError, ValueError, http.client.HTTPException) as err:
+            _refuse(client, err)
         finally:
             for sock in (client, remote):
                 if sock:
                     sock.close()
+
+    def _plain(self, client, stream, first):
+        """Ordinary http, many requests over the same line, as apt sends them."""
+        link = None
+        while first:
+            method, target, version = first
+            headers = http.client.parse_headers(stream)
+            size = int(headers.get("Content-Length") or 0)
+            if headers.get("Transfer-Encoding"):
+                raise ValueError("this kind of upload is not supported")
+            body = stream.read(size) if size else None
+            url = urlsplit(target)
+            if url.scheme != "http" or not url.hostname:
+                raise ValueError("not a web address")
+            for attempt in (0, 1):
+                fresh = link is None or link[0] != url.netloc
+                if fresh:
+                    if link:
+                        link[1].close()
+                    sock, through = self._open("http", url.hostname, url.port or 80)
+                    web = http.client.HTTPConnection(url.hostname, url.port or 80)
+                    web.sock = sock
+                    link = (url.netloc, web, through)
+                _, web, through = link
+                where = target if through else (url.path or "/") + (f"?{url.query}" if url.query else "")
+                try:
+                    web.putrequest(method, where, skip_host=True, skip_accept_encoding=True)
+                    for name, value in headers.items():
+                        if name.lower() not in ("connection", "proxy-connection", "proxy-authorization", "keep-alive"):
+                            web.putheader(name, value)
+                    for line in filter(None, through.split("\r\n")):
+                        if line.startswith("Proxy-Authorization"):
+                            web.putheader(*line.split(": ", 1))
+                    web.endheaders(body)
+                    answer = web.getresponse()
+                    break
+                except (OSError, http.client.HTTPException):
+                    web.close()
+                    link = None
+                    if fresh or attempt:  # an old line may have been closed, a new one is a real error
+                        raise
+            stay = version == "HTTP/1.1" and headers.get("Connection", "").lower() != "close"
+            out = [f"HTTP/1.1 {answer.status} {answer.reason}"]
+            out += [f"{k}: {v}" for k, v in answer.getheaders()
+                    if k.lower() not in ("connection", "transfer-encoding", "keep-alive", "proxy-connection")]
+            empty = method == "HEAD" or answer.status in (204, 304) or answer.status < 200
+            if answer.length is None and not empty:
+                stay = False
+            out.append("Connection: " + ("keep-alive" if stay else "close"))
+            client.sendall("\r\n".join(out).encode("latin-1") + b"\r\n\r\n")
+            while piece := answer.read(1 << 16):
+                client.sendall(piece)
+            if answer.will_close:
+                web.close()
+                link = None
+            if not stay:
+                return
+            first = stream.readline(1 << 16).decode("latin-1").split()
+            if len(first) != 3:
+                return
 
     def _open(self, scheme, host, port):
         """Connect straight, or through the proxy this computer itself uses."""
@@ -184,6 +232,15 @@ def _skips_proxy(host, rules):
         if rule and (host.lower() == rule.lstrip(".") or host.lower().endswith("." + rule.lstrip("."))):
             return True
     return False
+
+
+def _refuse(client, err):
+    code = "403 Forbidden" if isinstance(err, PermissionError) else "502 Bad Gateway"
+    text = f"stunttux: {err}\n".encode()
+    try:
+        client.sendall(f"HTTP/1.1 {code}\r\nContent-Length: {len(text)}\r\nConnection: close\r\n\r\n".encode() + text)
+    except OSError:
+        pass
 
 
 def _pump(source, target):

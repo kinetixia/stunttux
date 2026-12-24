@@ -6,11 +6,17 @@ import time
 
 from . import packages, services
 from . import plan as plans
-from .util import CHANGES, HISTORY, Fail, describe, read_json, sh, which, write_json
+from .util import CHANGES, HISTORY, RUN, Fail, describe, read_json, sh, which, write_json
 
 POLICY = "/usr/sbin/policy-rc.d"
-POLICY_TEXT = "#!/bin/sh\n# stunttux: services are started once all files are in place\n" \
-              "[ \"$2\" = stop ] && exit 0\nexit 101\n"
+MOVING = RUN + "/moving"
+# Holds only while the move is alive, so a crash can't leave the system unable to start services.
+POLICY_TEXT = f"""#!/bin/sh
+# stunttux: services are started once all files are in place
+kill -0 "$(cat {MOVING} 2>/dev/null)" 2>/dev/null || exit 0
+[ "$2" = stop ] && exit 0
+exit 101
+"""
 
 
 def merge(current, base, new):
@@ -27,12 +33,11 @@ def merge(current, base, new):
 
 
 def same(a, b):
-    """Equal apart from who owns it, because user numbers may differ between systems."""
-    keys = ("type", "sum", "mode")
-    return a == b or (a and b and all(a[k] == b[k] for k in keys))
+    keys = ("type", "sum", "mode", "uid", "gid")
+    return a == b or bool(a and b and all(a[k] == b[k] for k in keys))
 
 
-def file_steps(changes, before_of, content_of, since=None):
+def file_steps(changes, before_of, content_of, owners, since=None):
     """Decide per file what to write. Returns (steps, conflicts) and touches nothing."""
     steps, conflicts = [], []
     for path, change in changes.items():
@@ -41,7 +46,8 @@ def file_steps(changes, before_of, content_of, since=None):
         if os.path.realpath(parent) != parent and os.path.exists(parent):
             conflicts.append({"path": path, "why": "its folder is now a link to another place"})
             continue
-        if same(now, after):
+        uid, gid = owners.of(after) if after else (0, 0)
+        if same(now, after and {**after, "uid": uid, "gid": gid}):
             continue
         base = before_of(path)
         if base is None and since and now and now["type"] != "dir" and os.lstat(path).st_ctime > since:
@@ -203,7 +209,9 @@ class NoStarts:
     """Holds back service starts while packages are being installed."""
 
     def __enter__(self):
-        self.ours = not os.path.lexists(POLICY)
+        with open(MOVING, "w") as out:
+            out.write(str(os.getpid()))
+        self.ours = not os.path.lexists(POLICY) or _is_ours(POLICY)
         if self.ours:
             with open(POLICY, "w") as out:
                 out.write(POLICY_TEXT)
@@ -212,6 +220,12 @@ class NoStarts:
     def __exit__(self, *_):
         if self.ours and os.path.lexists(POLICY):
             os.unlink(POLICY)
+        os.unlink(MOVING)
+
+
+def _is_ours(path):
+    with open(path, errors="replace") as src:
+        return "# stunttux:" in src.read(200)
 
 
 def snapshot_config(folder):
@@ -230,7 +244,7 @@ def config_changes(old, new):
                 for entry in dirs + files:
                     seen.add(os.path.join(folder, entry)[len(f"{side}/{name}"):])
         for inner in seen:
-            if plans.ignored(top + inner):
+            if plans.ignored(top + inner, undoing=True):
                 continue
             before, after = describe(f"{old}/{name}{inner}"), describe(f"{new}/{name}{inner}")
             if before != after:
@@ -271,7 +285,8 @@ def apply(box_folder, plan, since, say=lambda text: None):
     config = {p: c for p, c in plan["files"].items() if plans.base_path(box_folder, p)}
     other = {p: c for p, c in plan["files"].items() if p not in config}
     content = lambda path, change: change["full"]  # noqa: E731
-    first, bad = file_steps(plan["files"], lambda p: plans.base_path(box_folder, p), content, since)
+    first, bad = file_steps(plan["files"], lambda p: plans.base_path(box_folder, p), content,
+                            Owners(plan["accounts"]["ids"]), since)
     clash += bad
     if clash:
         raise Fail("conflict", "Something was changed on the real system in the meantime. Nothing was touched.",
@@ -376,7 +391,7 @@ def undo(change_id, say=lambda text: None):
 
 
 def _take_back(folder, record, partial=False, say=lambda text: None):
-    live = packages.installed()
+    live = packages.present() if partial else packages.installed()
     clash = []
     for change in record["packages"]:
         if not partial and live.get(change["name"]) != change["to"]:
@@ -386,7 +401,7 @@ def _take_back(folder, record, partial=False, say=lambda text: None):
                if c["before"] != c["after"]}
     base = lambda path: saved(folder, "after", path)  # noqa: E731
     content = lambda path, change: saved(folder, "before", path)  # noqa: E731
-    steps, bad = file_steps(changes, base, content)
+    steps, bad = file_steps(changes, base, content, Owners())
     clash += bad
     if clash and not partial:
         raise Fail("conflict", "You changed the same things after this change. Nothing was touched.", conflicts=clash)
@@ -396,7 +411,8 @@ def _take_back(folder, record, partial=False, say=lambda text: None):
     sh(["systemctl", "stop", *[n for n, a in record["services"].items() if a in ("start", "restart") and n not in was_up]]
        or ["true"]) if record["services"] else None
     left = []
-    todo = [c for c in record["packages"] if live.get(c["name"]) != c["from"]]
+    todo = [c for c in record["packages"]
+            if (live[c["name"]] != c["from"] or c["from"] is None if c["name"] in live else c["from"])]
     if todo:
         say("packages")
         install = [f"{folder}/debs/{packages.deb_name(c['name'], c['from'])}" for c in todo if c["from"]]
@@ -405,9 +421,7 @@ def _take_back(folder, record, partial=False, say=lambda text: None):
         kept = [n for n in gone if n not in purge]
         try:
             with NoStarts():
-                if partial:
-                    sh(["dpkg", "--configure", "-a"], env=packages.APT_ENV)
-                packages.change(install, kept, purge)
+                (packages.force if partial else packages.change)(install, kept, purge)
         except Fail as err:
             left.append(err.message)
         left += [f"{n.split(':')[0]}: its data was kept" for n in kept]

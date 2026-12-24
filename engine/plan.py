@@ -11,12 +11,13 @@ from .util import describe, digest_of
 
 IGNORED = ("/var/cache", "/var/log", "/var/tmp", "/tmp", "/run", "/dev", "/proc", "/sys", "/home", "/root",
            "/var/lib/dpkg", "/var/lib/apt", "/var/lib/systemd", "/var/lib/stunttux", "/var/run", "/var/lock",
-           "/lost+found", "/var/backups", "/var/lib/ucf", "/media", "/mnt")
+           "/lost+found", "/bin.usr-is-merged", "/sbin.usr-is-merged", "/lib.usr-is-merged", "/var/backups", "/var/lib/ucf", "/media", "/mnt")
 IGNORED_ETC = ("/etc/ld.so.cache", "/etc/mtab", "/etc/resolv.conf", "/etc/machine-id", "/etc/hostname",
-               "/etc/.pwd.lock", "/etc/.updated", "/var/.updated", "/etc/*-", "/etc/ssl/certs/*",
-               "/etc/adjtime", "/etc/cups/subscriptions.conf*", "/etc/*.dpkg-*", "/etc/*.ucf-*",
-               "/etc/systemd/system.control*")
+               "/etc/.pwd.lock", "/etc/.updated", "/var/.updated", "/etc/*-",
+               "/etc/adjtime", "/etc/cups/subscriptions.conf*", "/etc/systemd/system.control*")
+LEFTOVERS = ("/etc/*.dpkg-*", "/etc/*.ucf-*")  # backups that packages leave, not worth moving
 ACCOUNTS = ("passwd", "group", "shadow", "gshadow", "subuid", "subgid")
+ADMIN_GROUPS = {"root", "sudo", "admin", "wheel", "docker", "lxd", "disk", "shadow", "libvirt", "adm"}
 GENERATED = ("*/__pycache__*", "*.pyc", "*/icon-theme.cache", "*/mimeinfo.cache", "/usr/share/mime/*",
              "/usr/share/info/dir*", "/usr/lib/locale/*", "*/gconv-modules.cache", "*/gschemas.compiled",
              "*/giomodule.cache", "*/loaders.cache", "/usr/lib/udev/hwdb.bin", "*/fonts/*/.uuid",
@@ -31,7 +32,7 @@ KNOWN_STATE = {"systemd", "dbus", "logrotate", "private", "misc", "polkit-1", "p
                "chrony", "fail2ban.state", "locales", "aspell", "ispell", "dictionaries-common", "ghostscript"}
 
 
-def ignored(path):
+def ignored(path, undoing=False):
     if any(path == top or path.startswith(top + "/") for top in IGNORED):
         return not path.startswith("/var/lib/dpkg/alternatives/")
     if any(path == own or path.startswith(own + "/") for own in boxes.OUR_FILES) or path == boxes.DEBS:
@@ -39,7 +40,7 @@ def ignored(path):
     if path.startswith("/etc/") and path[5:] in ACCOUNTS:
         return True
     return any(fnmatch.fnmatchcase(path, rule) and (rule != "/etc/*-" or path.count("/") == 2)
-               for rule in IGNORED_ETC)
+               for rule in (IGNORED_ETC if undoing else IGNORED_ETC + LEFTOVERS))
 
 
 def walk(upper, place):
@@ -236,6 +237,7 @@ def build(folder, state):
         "packages": changed, "debs": debs, "missing": missing,
         "auto": sorted((marks_new - marks_old) & new.keys()),
         "manual": sorted(n for n in (marks_old - marks_new) & new.keys()),
+        "asked": sorted(c["name"] for c in changed if c["to"] and c["name"] not in marks_new),
         "purged": sorted(c["name"] for c in changed if c["action"] == "remove"
                          and not _known(status, c["name"].split(":")[0])),
         "files": changes, "accounts": people, "services": dict(sorted(state["actions"].items())),
@@ -276,7 +278,10 @@ def file_diff(folder, path, change, limit=160):
     before, after = change["before"], change["after"]
     if (after or before)["type"] == "link":
         return f"{before['sum'] if before else '(none)'} -> {after['sum'] if after else '(none)'}"
-    if any(d and d["type"] == "file" and not d["mode"] & 0o004 for d in (before, after)):
+    if after and after["type"] == "dir":
+        return ""
+    private = any(d and d["type"] == "file" and not d["mode"] & 0o004 for d in (before, after))
+    if private and not path.startswith("/etc/sudoers"):  # who may become root is exactly what people must see
         return "(private file, content not shown)"
     texts = []
     for info, where in ((before, base_path(folder, path) or path), (after, change["full"])):
@@ -291,28 +296,56 @@ def file_diff(folder, path, change, limit=160):
             return f"(binary file, {info['size']} bytes)"
         texts.append(data.decode(errors="replace").splitlines())
     lines = list(difflib.unified_diff(*texts, "before", "after", lineterm="", n=2))
-    if not lines and before and after:
-        return f"mode {before['mode']:o} -> {after['mode']:o}"
     if len(lines) > limit:
         lines = lines[:limit] + [f"... {len(lines) - limit} more lines"]
     return "\n".join(lines)
 
 
+def rights(change, ids):
+    """Unusual owner or mode of a new or changed file, in words like `mode 4755, owner robot`."""
+    before, after = change["before"], change["after"]
+    if not after or after["type"] == "link":
+        return ""
+    out = []
+    usual = before["mode"] if before else {"file": 0o644, "dir": 0o755}.get(after["type"])
+    if after["mode"] != usual and not (not before and after["mode"] in (0o755, 0o664, 0o775)):
+        out.append(f"mode {usual:o} -> {after['mode']:o}" if before else f"mode {after['mode']:o}")
+    for key, table, word in (("uid", "users", "owner"), ("gid", "groups", "group")):
+        if after[key] != (before[key] if before else 0):
+            out.append(f"{word} {ids[table].get(str(after[key]), after[key])}")
+    return ", ".join(out)
+
+
 def shown_files(folder, plan):
-    """Files for people and for JSON: without folders and package bookkeeping."""
+    """Every file that will be written, except exact copies of what a listed package brings itself."""
     out = []
     packaged = _package_conffiles(folder)
-    for path, change in plan["files"].items():
+    files, busy = plan["files"], bool(plan["packages"])
+    certs = busy or any(p.startswith("/usr/local/share/ca-certificates/") for p in files)
+    for path, change in files.items():
         info = change["after"] or change["before"]
-        if info["type"] == "dir" or path.startswith("/var/lib/dpkg/"):
-            continue
-        if path.startswith("/etc/alternatives/") or re.match(r"/etc/rc[0-9S]\.d/", path):
-            continue
         action = "add" if change["before"] is None else "delete" if change["after"] is None else "change"
+        note = rights(change, plan["accounts"]["ids"])
+        if info["type"] == "dir" and not (note or action == "delete" and not _has_inside(path, files)
+                                          or action == "add" and not _has_inside(path, files)):
+            continue
+        if busy and path.startswith("/var/lib/dpkg/alternatives/") or \
+                path.startswith("/var/lib/dpkg/alternatives/") and f"/etc/alternatives/{path.split('/')[-1]}" in files:
+            continue
+        if busy and action == "add" and path.startswith("/etc/alternatives/") or \
+                busy and re.match(r"/etc/rc[0-9S]\.d/", path):
+            continue
+        if certs and path.startswith("/etc/ssl/certs/") and (path.endswith("/ca-certificates.crt") or
+                info["type"] == "link" and re.match(r"(/usr(/local)?/share/ca-certificates/|[^/]+\.pem$)", info["sum"])):
+            continue  # rebuilt from the certificates, which are listed themselves
         if action == "add" and packaged.get(path) == change["after"]["sum"]:
             continue
-        out.append({"path": path, "action": action, "diff": file_diff(folder, path, change)})
+        out.append({"path": path, "action": action, "rights": note, "diff": file_diff(folder, path, change)})
     return out
+
+
+def _has_inside(path, files):
+    return any(p.startswith(path + "/") for p in files)
 
 
 def _package_conffiles(folder):
@@ -335,8 +368,33 @@ def _package_conffiles(folder):
 
 
 def public(folder, plan):
-    clean = [{**p, "name": p["name"].split(":")[0]} for p in plan["packages"]]
-    return {"packages": clean, "files": shown_files(folder, plan),
+    """Everything the plan will do. What is not in here must not happen on the real system."""
+    purged, asked = set(plan["purged"]), set(plan["asked"])
+    clean = [{**p, "name": p["name"].split(":")[0], "manual": p["name"] in asked, "purge": p["name"] in purged}
+             for p in plan["packages"]]
+    clean.sort(key=lambda p: not p["manual"])  # what was asked for comes before what it needs
+    changed = {p["name"] for p in plan["packages"]}
+    people = plan["accounts"]
+    warnings = list(plan["warnings"])
+    for user, group in people["members"]:
+        if group in ADMIN_GROUPS:
+            warnings.append(f"{user} joins the group {group}, which gives full control of the computer.")
+    for user in people["users"]:
+        if user["group"] in ADMIN_GROUPS:
+            warnings.append(f"The new account {user['name']} belongs to {user['group']}, which gives full control "
+                            "of the computer.")
+    files = shown_files(folder, plan)
+    for path, change in plan["files"].items():
+        after = change["after"]
+        if after and after["type"] == "file" and after["mode"] & 0o6000 and \
+                (not change["before"] or change["before"]["sum"] != after["sum"] or change["before"]["mode"] != after["mode"]):
+            warnings.append(f"{path} will run with the rights of its owner, no matter who starts it.")
+        if path.startswith("/etc/sudoers"):
+            warnings.append(f"{path} decides who may act as administrator.")
+    return {"packages": clean, "files": files,
             "services": [{"name": n, "action": a} for n, a in plan["services"].items()],
-            "users": [u["name"] for u in plan["accounts"]["users"]],
-            "left_behind": plan["left_behind"], "warnings": plan["warnings"]}
+            "users": [u["name"] for u in people["users"]], "groups": [g["name"] for g in people["groups"]],
+            "members": [{"user": u, "group": g} for u, g in people["members"]],
+            "marks": [{"name": n.split(":")[0], "manual": manual} for key, manual in (("manual", True), ("auto", False))
+                      for n in plan[key] if n not in changed],
+            "left_behind": plan["left_behind"], "warnings": warnings}

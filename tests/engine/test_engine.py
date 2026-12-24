@@ -156,13 +156,15 @@ def accounts_files_and_deletions(h):
         "groupadd crew; usermod -aG crew www-data; mkdir -p /srv/bot; echo code > /srv/bot/run.py; chown -R robot:crew /srv/bot;"
         "chmod 750 /srv/bot; chmod 4755 /srv/bot/run.py; rm /etc/old.conf; rm -r /usr/local/share/tool; mkdir /usr/local/share/tool; echo 3 > /usr/local/share/tool/c;"
         "ln -sfn /etc/passwd /opt/app/link; mv /opt/app /opt/app2; echo '* * * * * root true' > /etc/cron.d/robot;"
-        "echo x > '/etc/we ird\"name'; echo secret > /etc/key; chmod 600 /etc/key; echo lost > /home/robot/file")
+        "echo x > '/etc/we ird\"name'$'\\e[8m'; echo secret > /etc/key; chmod 600 /etc/key; echo lost > /home/robot/file")
     assert done.code == 0, done
     r = h.ask("review")
     assert r["passed"], r["checks"]
     assert r["users"] == ["robot"], r["users"]
     files = {f["path"]: f for f in r["files"]}
     assert files["/etc/old.conf"]["action"] == "delete"
+    assert "\x1b" not in h.tux("review", "--no-reboot").out
+    r = h.ask("review")
     assert "secret" not in str(r), "private content must not be shown"
     assert any(x["what"] == "/home/robot/file" for x in r["left_behind"]), r["left_behind"]
     a = h.ask("apply", "--expect", r["fingerprint"])
@@ -175,6 +177,82 @@ def accounts_files_and_deletions(h):
     assert u["ok"], u
     h.sh("rm -rf /home/robot")
     same(before, h.picture())
+
+
+@test
+def shows_everything_it_will_do(h):
+    h.sh("useradd -m ann; mkdir /etc/box; echo x > /etc/box/f; echo y > /usr/local/share/old")
+    before = h.picture()
+    done = h.inside(
+        "usermod -aG www-data,sudo ann; groupadd -r crew; chmod 777 /etc/box; echo 'ann ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ann;"
+        "chmod 440 /etc/sudoers.d/ann; cp /bin/true /usr/local/bin/t; chmod 4755 /usr/local/bin/t; mkdir /srv/empty; chown ann /usr/local/share/old;"
+        "apt-mark manual gpgv >/dev/null; apt-mark auto cron >/dev/null; update-alternatives --install /usr/bin/pager pager /bin/cat 99 >/dev/null 2>&1;"
+        "ln -s /tmp/evil.pem /etc/ssl/certs/evil.pem; dpkg --purge --force-depends wget tree >/dev/null 2>&1; true")
+    assert done.code == 0, done
+    r = h.ask("review")
+    files = {f["path"]: f for f in r["files"]}
+    assert {"user": "ann", "group": "sudo"} in r["members"] and {"user": "ann", "group": "www-data"} in r["members"], r["members"]
+    assert r["groups"] == ["crew"]
+    assert "777" in files["/etc/box"]["rights"] and "NOPASSWD" in files["/etc/sudoers.d/ann"]["diff"]
+    assert "4755" in files["/usr/local/bin/t"]["rights"] and "owner ann" in files["/usr/local/share/old"]["rights"]
+    assert {"/srv/empty", "/etc/alternatives/pager", "/etc/ssl/certs/evil.pem"} <= files.keys(), files.keys()
+    assert {"name": "cron", "manual": False} in r["marks"], r["marks"]
+    said = " ".join(r["warnings"])
+    assert "group sudo" in said and "/usr/local/bin/t" in said and "/etc/sudoers.d/ann" in said, said
+    text = h.tux("review", "--no-reboot").out
+    for word in ("ann joins the group sudo", "new group crew", "NOPASSWD", "mode 4755", "/etc/ssl/certs/evil.pem", "cron"):
+        assert word in text, (word, text)
+    # compare what really happens with what was announced
+    a = h.ask("apply", "--expect", r["fingerprint"])
+    assert a["ok"], a
+    old, new = ({line.split(" ")[0]: line for line in p.splitlines() if line.startswith("/")} for p in (before, h.picture()))
+    silent = {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)} - files.keys()
+    silent = {p for p in silent if p not in ("/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/subuid", "/etc/subgid",
+                                             "/var/lib/dpkg/alternatives/pager")}
+    parents = {os.path.dirname(p) for p in files}
+    assert silent <= parents, silent
+    assert h.ask("undo")["ok"]
+    same(before, h.picture())
+
+
+@test
+def survives_interruptions(h):
+    before = h.picture()
+    h.inside(WEB)
+    r = h.ask("review")
+    # the window is closed: the move goes on
+    client = subprocess.Popen(h.argv(["/opt/stunttux/cli/stunttux", "apply", "--expect", r["fingerprint"]]),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(1)
+    client.kill()
+    client.wait()
+    end = time.monotonic() + 40
+    while not h.ask("history")["changes"] and time.monotonic() < end:
+        time.sleep(0.5)
+    assert h.ask("history")["changes"][-1]["state"] == "applied"
+    assert h.sh("curl -s localhost:8099").out == "hello\n"
+    assert h.ask("undo")["ok"]
+    same(before, h.picture())
+    # the computer dies in the middle of installing
+    h.inside(WEB)
+    r = h.ask("review")
+    client = subprocess.Popen(h.argv(["/opt/stunttux/cli/stunttux", "apply", "--expect", r["fingerprint"]]),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    end = time.monotonic() + 40
+    while not h.sh("ls /etc/nginx/nginx.conf* 2>/dev/null").out and time.monotonic() < end:
+        time.sleep(0.05)
+    assert h.ask("undo")["error"]["code"] == "busy"
+    h.sh("systemctl kill -s KILL 'stunttux-*'; sleep 1")
+    client.wait()
+    assert before != h.picture(), "the test was too late to interrupt anything"
+    assert h.sh("/usr/sbin/policy-rc.d nginx start; echo $?").out == "0\n", "services must be able to start again"
+    assert h.tux("run", "--json", "--", "true").err.count("interrupted") == 1
+    u = h.ask("undo")
+    assert u["ok"], u
+    left = h.sh("dpkg --audit; ls /usr/sbin/policy-rc.d /run/stunttux/moving 2>/dev/null").out
+    assert left == "", left
+    same(before, h.picture())
+    assert h.inside("echo works").out == "works\n"
 
 
 @test

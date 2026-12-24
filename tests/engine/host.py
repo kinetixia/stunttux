@@ -21,6 +21,24 @@ PROXY = f"http://127.0.0.1:{net.PORT}"
 WORK = os.environ.get("STUNTTUX_TEST_WORK", "/srv/stunttux-test")
 
 
+PICTURE = """
+import hashlib, os, re
+skip = re.compile(r"^/opt/stunttux|__pycache__|^/etc/ld.so.cache$|^/etc/[^/]*-$|^/etc/.pwd.lock$")
+for top in ("/etc", "/usr", "/opt", "/srv", "/var/www", "/var/spool/cron", "/var/lib/dpkg/alternatives"):
+    rows = []
+    for folder, dirs, files in os.walk(top):
+        for path in [folder, *(os.path.join(folder, n) for n in files + [d for d in dirs if os.path.islink(os.path.join(folder, d))])]:
+            if skip.search(path):
+                continue
+            st = os.lstat(path)
+            what = os.readlink(path) if os.path.islink(path) else ""
+            if os.path.isfile(path) and not what:
+                what = hashlib.md5(open(path, "rb").read()).hexdigest()
+            rows.append(f"{path} {st.st_mode:o} {st.st_uid} {st.st_gid} {what}")
+    print("\\n".join(sorted(rows)))
+"""
+
+
 class Host:
     def __init__(self, name, source, binds=()):
         self.name, self.root = name, f"{WORK}/{name}"
@@ -101,11 +119,7 @@ class Host:
 
     def picture(self):
         """Everything stunttux promises to put back."""
-        return self.sh(
-            "cd /; find etc usr opt srv var/www var/spool/cron -xdev \\( -path opt/stunttux -o -name __pycache__ "
-            "-o -path etc/ld.so.cache -o -name '*-' -path 'etc/*' -o -path etc/.pwd.lock \\) -prune -o "
-            "-printf '%p %y %m %U %G %l ' \\( -type f -exec md5sum {} \\; -o -printf '\\n' \\) 2>/dev/null | sort; "
-            "dpkg-query -W; apt-mark showmanual").out
+        return self.exec(["python3", "-I", "-c", PICTURE]).out + self.sh("dpkg-query -W; apt-mark showmanual").out
 
 
 class Result:
