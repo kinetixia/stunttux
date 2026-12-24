@@ -7,56 +7,128 @@
 
 <h1 align="center">Try a change on a copy of your Linux first</h1>
 
-stunttux is a tool for Linux and a Claude Code plugin. The penguin in the helmet is a copy of your system. It takes the jump, and it takes the fall. Your real system stays on the first letter until there is a safe way across.
+The penguin in the helmet is a copy of your system. It takes the jump, and it takes the fall. stunttux makes that copy, tries the change there and checks that everything still works. Your real system changes only after you say yes. Use it in Claude Code, or on its own in a terminal.
 
 <p align="center">
-  <a href="#how-it-will-work"><strong>How it will work</strong></a> &nbsp;&nbsp;
-  <a href="#limits-of-the-first-version">Limits</a> &nbsp;&nbsp;
-  <a href="LICENSE">License</a> &nbsp;&nbsp;
+  <a href="#install"><strong>Install</strong></a> &nbsp;&nbsp;
+  <a href="#example">Example</a> &nbsp;&nbsp;
+  <a href="#limits">Limits</a> &nbsp;&nbsp;
+  <a href="SECURITY.md">Security</a> &nbsp;&nbsp;
+  <a href="PRIVACY.md">Privacy</a> &nbsp;&nbsp;
   <a href="docs/START-PL.md" lang="pl">Po&nbsp;polsku</a>
 </p>
 
-> [!IMPORTANT]
-> stunttux is being built right now. **There is nothing to install yet.** This page describes the plan for the first version and will change when the code is here.
+## Install
 
-## How it will work
+You need **Ubuntu or Debian**, Python 3.10+, 1 GB of free disk space and an administrator password.
 
-You ask for something like "install a web server". Then:
+### In Claude Code
 
-1. **Copy.** stunttux makes a trial copy of your running system.
-2. **Try.** The change is made in the copy. The copy starts with its own services, and stunttux checks that what worked before still works.
-3. **Ask.** You see what would change on your real system and answer once.
-4. **Move.** Say yes and the change goes to your real system, merged with anything you edited in the meantime. Say no and the copy is thrown away.
+```text
+/plugin install stunttux --marketplace kinetixia/stunttux
+```
 
-What was there before is kept, so you can undo the change later.
+Restart Claude Code. There are no commands to learn. Ask the way you always do, for example "install a web server".
 
-There will be two ways to use it:
+<details>
+<summary>Claude Code older than 2.1.275</summary>
 
-| Use it | How |
+Run these two commands, one at a time.
+
+```text
+/plugin marketplace add kinetixia/stunttux
+```
+
+```text
+/plugin install stunttux@stunttux
+```
+
+</details>
+
+### Without Claude
+
+```sh
+git clone https://github.com/kinetixia/stunttux
+sudo ./stunttux/cli/stunttux install
+```
+
+Then put `stunttux` in front of a command:
+
+```sh
+stunttux apt install nginx
+```
+
+## Example
+
+A web server is running. Someone edits its settings and loses one semicolon.
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/images/fall-phone.webp">
+  <img src="docs/images/fall.webp" width="100%" alt="Left, the copy: a semicolon is missing in nginx.conf, the nginx service failed and port 80 no longer answers. The penguin in the helmet is in the water. Right, the real system: the web server still answers 200 OK and the other penguin stands dry on its block of ice">
+</picture>
+</p>
+
+The server went down in the copy. The real one kept answering the whole time. This is the output of a real run on Ubuntu 24.04, shortened.
+
+## What happens to a change
+
+1. **Copy.** Your running system gets a copy in about 3 seconds. Only what changes takes up space.
+2. **Try.** The change is made in the copy, which runs its own services.
+3. **Check.** The copy is restarted. Services and ports that worked before have to work again.
+4. **Ask.** You see the programs, files, services and accounts that would change, and answer once.
+5. **Move.** Settings you edited in the meantime are merged. If you changed the same lines, nothing is touched and you are told.
+
+If a service that worked stops working after the move, everything is put back.
+
+## In Claude Code
+
+| Say | What happens |
 | --- | --- |
-| in Claude Code | ask in plain words, stunttux sends system changes to the copy |
-| on its own | the same tool in your terminal, without Claude |
+| "install a web server" | Claude tries it in the copy, then you get one question |
+| "undo it" | the last change is taken back |
+| "no" to the question | your system stays as it was |
 
-## Limits of the first version
+Work on your project, such as editing code or running tests, stays where it is. Only changes to the system go to the copy.
 
-| | Planned |
+## In the terminal
+
+| Command | What it does |
 | --- | --- |
-| Ubuntu and Debian | yes |
-| Programs, services, settings in `/etc` | yes |
-| Fedora, Arch and others | not yet |
-| Kernel, graphics drivers, desktop look | no |
+| `stunttux` | opens the copy, change what you like |
+| `stunttux COMMAND` | tries one command, then asks |
+| `stunttux review` | checks the copy, shows the changes |
+| `stunttux apply` | moves them to your system |
+| `stunttux discard` | throws the copy away |
+| `stunttux undo` | takes a moved change back |
+| `stunttux history` | lists moved changes |
 
-The copy uses the same kernel as your system, so a new kernel or driver can't be tried in it. It is not a backup.
+`stunttux help` shows the rest. Everything for scripts is in [the engine notes](docs/engine.md).
 
-## What has been tried so far
+## Limits
 
-Early experiments in Ubuntu 24.04 in the cloud, before any of this code existed:
+- **Kernel, drivers, graphics, disks, snap and flatpak** can't be tried in the copy. In Claude Code you are asked before each such command, and stunttux can't undo it.
+- **Data made in the copy stays there,** for example the contents of a new database. Your home folders are not visible in the copy.
+- **Changes to existing accounts** are not moved, except for joining a group.
+- **Services in the copy have no internet,** so a bot or a mailer can't act twice. Docker stays asleep.
+- **A script that calls `sudo` by itself,** such as a Makefile, is not recognised by the plugin and changes your real system.
+- **It protects against mistakes, not against malware.** It is not a backup either. Undo covers the newest 10 changes.
 
-- A copy of the whole system was ready in 3&nbsp;ms. Files are shared until something changes them.
-- The copy started with its own services, and a web server installed in it answered after about a second.
-- The change was then moved to a second system where the same settings file had been edited. Both edits were kept.
-- Docker did not start in the copy.
+## Settings
 
-It has not been tried on a real desktop computer yet.
+| | |
+| --- | --- |
+| `STUNTTUX=off` | set before starting Claude Code, turns the plugin off |
+| `STUNTTUX=host` | in front of one command, skips the copy after asking you |
+
+The questions are in Polish when your system is in Polish, and in English otherwise.
+
+## How it was tested
+
+All 14 test scenarios pass on Ubuntu 24.04 and on 26.04. They run on whole systems, booted for the test. After an undo, programs, settings and files are compared with the state before the change. On 26.04 an upgrade of about 80 packages took 26 seconds to move and 23 seconds to undo.
+
+The plugin was run in the real Claude Code 2.1.357 with scripted answers in place of the model.
+
+**Not tested yet:** an ordinary desktop computer, Ubuntu 22.04, Debian, and conversations with a real model. The tests ran in the cloud. Start with a computer you can afford to repair.
 
 [MIT license](LICENSE).
