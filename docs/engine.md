@@ -13,7 +13,8 @@ Python 3.10 or newer, no other libraries.
 3. **Review.** The copy is restarted. Services and ports that worked before must work again, packages must be complete.
 4. **Apply.** The same `.deb` files are installed on the real system, then settings and files are written. Text files
    in `/etc` that you edited meanwhile are merged. If the same lines were changed, nothing is touched. If a service that
-   worked stops working, everything is put back.
+   worked stops working, everything is put back. A running service whose settings or code
+   changed is restarted, because that is how it was checked in the copy.
 5. **Undo.** Settings, files and the previous packages are kept in `/var/lib/stunttux/changes/`,
    readable by root only, for the newest 10 changes.
 
@@ -52,4 +53,4 @@ Error codes: `needs_root`, `no_copy`, `not_yours`, `copy_died`, `boot_failed`, `
 ## Tests
 
 `tests/engine/test_engine.py` boots whole stand-in systems and runs every scenario on them. See `tests/engine/host.py`
-for how to make one.
+for how to make one. `tests/engine/test_words.py` checks that every sentence has a Polish version.

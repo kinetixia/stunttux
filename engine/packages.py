@@ -249,6 +249,19 @@ def owned_paths(info_dirs):
     return owned
 
 
+def config_folders(info_dirs, package):
+    """Names of the folders in /etc that a package brings, like nginx for nginx-common."""
+    out = set()
+    for folder in info_dirs:
+        if os.path.isdir(folder):
+            for entry in os.listdir(folder):
+                if entry.endswith(".list") and entry[:-5].split(":")[0] == package:
+                    with open(os.path.join(folder, entry), errors="replace") as src:
+                        out |= {line.split("/")[2] for line in src.read().splitlines() if line.count("/") > 2
+                                and line.startswith("/etc/")}
+    return out
+
+
 def usr_merged(path):
     first = path.split("/", 2)[1] if path.startswith("/") and len(path) > 1 else ""
     if first in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):

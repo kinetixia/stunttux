@@ -3,7 +3,7 @@ import fnmatch
 import os
 import re
 
-PROPS = "Id,Type,ActiveState,SubState,Result,InvocationID,UnitFileState,LoadState,ExecReload"
+PROPS = "Id,Type,ActiveState,SubState,Result,InvocationID,UnitFileState,LoadState,ExecReload,ExecStart,EnvironmentFiles,WorkingDirectory,FragmentPath"
 SHOW = ["systemctl", "show", "--no-pager", f"--property={PROPS}", "*.service", "*.socket"]
 UP = ("active", "reloading", "activating")
 OWN = ("run-*", "stunttux-*", "systemd-*", "user@*", "user-runtime-dir@*", "getty@*", "serial-getty@*",
@@ -24,8 +24,30 @@ def parse(text):
             "type": fields.get("Type", ""), "state": fields.get("ActiveState", ""),
             "result": fields.get("Result", ""), "run": fields.get("InvocationID", ""),
             "enabled": fields.get("UnitFileState", ""), "load": fields.get("LoadState", ""),
-            "reload": reload_at.group(1) if reload_at else ""}
+            "reload": reload_at.group(1) if reload_at else "",
+            "uses": sorted(set(re.findall(r"(?<![^\s=\[-])/[^\s;{}]+", re.sub(r"_time=\[[^\]]*\]", "", " ".join(
+                fields.get(k, "") for k in ("ExecStart", "EnvironmentFiles")))))),
+            "folder": fields.get("WorkingDirectory", "").lstrip("!-"), "file": fields.get("FragmentPath", "")}
     return units
+
+
+# Folders in /etc that many programs share, so a change there says nothing about one service.
+SHARED = {"alternatives", "apparmor.d", "apt", "bash_completion.d", "binfmt.d", "ca-certificates", "cron.d", "cron.daily",
+          "cron.hourly", "cron.monthly", "cron.weekly", "dbus-1", "default", "environment.d", "gss", "init", "init.d",
+          "insserv.conf.d", "ld.so.conf.d", "logcheck", "logrotate.d", "modprobe.d", "modules-load.d", "network", "opt",
+          "pam.d", "polkit-1", "profile.d", "rsyslog.d", "security", "skel", "ssl", "sudoers.d", "sysctl.d", "systemd",
+          "tmpfiles.d", "udev", "ufw", "update-motd.d", "X11", "xdg"}
+
+
+def reads(name, unit, folders, path):
+    """Does this service take its settings or its code from the changed path?"""
+    stem = name.rsplit(".", 1)[0].split("@")[0]
+    if path in (unit["file"], f"/etc/default/{stem}") or path.startswith(f"/etc/systemd/system/{name}.d/") or path in unit["uses"]:
+        return True
+    if unit["folder"] not in ("", "/", "~") and path.startswith(unit["folder"].rstrip("/") + "/"):
+        return True
+    parts = path.split("/")
+    return parts[1] == "etc" and len(parts) > 3 and parts[2] not in SHARED and (parts[2] == stem or parts[2] in folders)
 
 
 def is_up(unit):

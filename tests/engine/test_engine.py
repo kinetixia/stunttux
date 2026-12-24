@@ -51,7 +51,7 @@ def web_server(h):
     assert r["passed"], r["checks"]
     assert {"nginx", "nginx-light"} <= names(r, "packages")
     assert {p["name"] for p in r["packages"] if p["manual"]} == {"nginx-light"}, r["packages"]
-    assert {"name": "nginx.service", "action": "start"} in r["services"], r["services"]
+    assert {"name": "nginx.service", "action": "start", "because": None} in r["services"], r["services"]
     assert "/var/www/html/index.html" in names(r, "files", "path")
     same(before, h.picture(), "the real system while the copy was used")
     assert h.ask("review", "--cached")["fingerprint"] == r["fingerprint"]
@@ -61,6 +61,7 @@ def web_server(h):
     needed = {p["name"] for p in r["packages"] if not p["manual"]}
     assert "nginx-common" in needed and needed <= {n.split(":")[0] for n in h.sh("apt-mark showauto").out.split()}, needed
     assert h.ask("status")["open"] is False
+    assert h.tux("history").out.split()[-1] == "nginx-light", "history names what was asked for"
     u = h.ask("undo")
     assert u["ok"], u
     same(before, h.picture(), "the system after undo")
@@ -81,6 +82,34 @@ def merges_with_the_users_edit(h):
     assert h.sh("cat /etc/demo.conf /usr/local/share/note").out == "a=1\nb=2\nc=300\nd=4\ne=500\nold\n"
     h.sh("sed -i 's/=.00$/&/;s/c=300/c=3/;s/e=500/e=5/' /etc/demo.conf")
     same(before, h.picture())
+
+
+@test
+def restarts_what_reads_a_changed_file(h):
+    assert h.sh(WEB).code == 0
+    h.sh("mkdir -p /opt/app /etc/mine; echo one > /opt/app/page; echo a=1 > /etc/mine/env;"
+         "printf '[Service]\nWorkingDirectory=/opt/app\nEnvironmentFile=/etc/mine/env\nExecStart=/usr/bin/python3 -m http.server 7000\n"
+         "[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/own.service; systemctl enable --now -q own; sleep 1")
+    start = "for u in nginx own cron; do systemctl show -P InvocationID $u; done"
+    first = h.sh(start).out.split()
+    assert "nginx/" in h.sh("curl -sI localhost:8099").out
+    h.inside("sed -i 's/.*server_tokens .*//;s/^http {/http { server_tokens off;/' /etc/nginx/nginx.conf")
+    r = h.ask("review")
+    assert r["services"] == [{"name": "nginx.service", "action": "restart", "because": "/etc/nginx/nginx.conf"}], r["services"]
+    a = h.ask("apply", "--expect", r["fingerprint"])
+    assert a["ok"], a
+    assert "Server: nginx\r" in h.exec(["curl", "-sI", "localhost:8099"]).out.replace("\n", "\r"), "the real server must use the new setting"
+    second = h.sh(start).out.split()
+    assert first[0] != second[0] and first[1:] == second[1:], "only nginx may restart"
+    assert h.ask("undo")["ok"]
+    assert "nginx/" in h.sh("curl -sI localhost:8099").out
+    # code of an own service, its environment file, and a shared folder that concerns nobody
+    h.inside("echo two > /opt/app/page; echo '# x' > /etc/cron.d/x; echo '# y' > /etc/logrotate.d/y")
+    r = h.ask("review")
+    assert [s["name"] for s in r["services"]] == ["own.service"], r["services"]
+    h.ask("discard")
+    h.inside("echo a=2 > /etc/mine/env")
+    assert [s["because"] for s in h.ask("review")["services"]] == ["/etc/mine/env"]
 
 
 @test
@@ -230,11 +259,13 @@ def survives_interruptions(h):
     client.kill()
     client.wait()
     end = time.monotonic() + 40
-    while not h.ask("history")["changes"] and time.monotonic() < end:
+    while (not h.ask("history")["changes"] or h.sh("systemctl list-units --plain --no-legend 'stunttux-move-*'").out) \
+            and time.monotonic() < end:
         time.sleep(0.5)
     assert h.ask("history")["changes"][-1]["state"] == "applied"
     assert h.sh("curl -s localhost:8099").out == "hello\n"
-    assert h.ask("undo")["ok"]
+    u = h.ask("undo")
+    assert u["ok"], u
     same(before, h.picture())
     # the computer dies in the middle of installing
     h.inside(WEB)
@@ -391,6 +422,10 @@ def by_hand_in_a_terminal(h):
     assert "/dev/pts/" in done.out and "Done, the change is on your real system" in done.out, done
     assert h.sh("cat /etc/hand").out == "from-shell\n"
     assert h.sh("LANG=pl_PL.UTF-8 stunttux status").out == "Żadna kopia nie jest otwarta.\n"
+    polish = h.sh("LANG=pl_PL.UTF-8 stunttux review 2>&1").err + h.sh("LANG=pl_PL.UTF-8 stunttux undo no-such 2>&1").out
+    assert "Nie ma przeniesionej zmiany" in polish, polish
+    done = h.sh("LANG=pl_PL.UTF-8 stunttux try -- touch /etc/two 2>&1; stunttux discard")
+    assert "kopia uruchamia się ponownie po zmianie" in done.out and "none broke" not in done.out, done
     done = h.sh("stunttux touch /etc/one 2>&1")
     assert "/etc/one" in done.out and "stays open" in done.out, done
     assert "stunttux" not in h.sh("(stunttux discard; stunttux uninstall) >/dev/null; which stunttux; ls /usr/local/lib").out

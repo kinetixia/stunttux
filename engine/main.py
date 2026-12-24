@@ -81,11 +81,11 @@ def main(argv):
             print(json.dumps({"ok": False, "error": err.as_dict()}, ensure_ascii=False),
                   file=sys.stderr if raw_error else sys.stdout)
         else:
-            print(say.color("31", f"stunttux: {err.message}", sys.stderr), file=sys.stderr)
+            print(say.color("31", f"stunttux: {say.sentence(err.message)}", sys.stderr), file=sys.stderr)
             for item in err.extra.get("conflicts", []):
-                print(f"  {item['path']}: {item['why']}", file=sys.stderr)
+                print(f"  {say.label(item['path'])}: {say.sentence(item['why'])}", file=sys.stderr)
             for item in err.extra.get("still_wrong", []):
-                print(f"  {item}", file=sys.stderr)
+                print(f"  {say.sentence(item)}", file=sys.stderr)
         return 125 if raw_error else 2 if err.code == "usage" else 1
     except KeyboardInterrupt:
         return 130
@@ -270,7 +270,7 @@ def cmd_doctor(argv):
         print(json.dumps(data, ensure_ascii=False))
     else:
         for p in problems:
-            print(p["message"])
+            print(say.sentence(p["message"]))
         if able:
             print(say.t("ready"))
     return 0 if able else 1
@@ -444,7 +444,8 @@ def remember(change=None):
             files = [f for f in (change or {"files": {}})["files"]
                      if not f.startswith("/var/lib/dpkg/")]
             summary[name] = {"change_id": name, "applied_at": record["at"],
-                             "packages": [{"name": p["name"].split(":")[0]} for p in record["packages"]],
+                             "packages": sorted(({"name": p["name"].split(":")[0], "manual": p["name"] in record["asked"]}
+                                                 for p in record["packages"]), key=lambda p: not p["manual"]),
                              "files": [{"path": f} for f in files[:200]]}
         summary[name]["state"] = record["state"]
     tidy(summary)
@@ -470,7 +471,9 @@ def cmd_history(argv):
         print(say.t("no_history"))
     for h in rows:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(h["applied_at"]))
-        what = ", ".join([p["name"] for p in h["packages"]][:4] or [f["path"] for f in h["files"]][:4])
+        names = [p["name"] for p in h["packages"] if p["manual"]] or [p["name"] for p in h["packages"]] or \
+            [f["path"] for f in h["files"]]
+        what = ", ".join(names[:4]) + (f" +{len(names) - 4}" if len(names) > 4 else "")
         print(f"{h['change_id']}  {when}  {say.STATE[h['state']][say.PL]:<14} {what}")
 
 
@@ -490,7 +493,7 @@ def cmd_undo(argv):
         remember()
     text = say.t("undone")
     if left:
-        text += "\n" + say.t("kept") + ":\n" + "\n".join(f"  {line}" for line in left)
+        text += "\n" + say.t("kept") + ":\n" + "\n".join(f"  {say.sentence(line)}" for line in left)
     show({"change_id": record["id"], "kept": left}, as_json, text)
 
 

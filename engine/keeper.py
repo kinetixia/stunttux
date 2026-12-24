@@ -183,6 +183,8 @@ class Keeper:
                     note("restart", False, err.message)
             if self.box.alive():
                 self.look(note, ask)
+            self.state["units"] = {n: u for n, u in self.first.items() if services.is_up(u) and services.steady(u)
+                                   and n.endswith(".service")}
             result = plan.build(self.folder, self.state)
             answer = {"id": self.state["id"], "fingerprint": result["fingerprint"],
                       "passed": all(c["ok"] for c in checks), "empty": plan.empty(result), "checks": checks,

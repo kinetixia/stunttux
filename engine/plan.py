@@ -6,7 +6,7 @@ import re
 import stat
 
 from . import box as boxes
-from . import packages
+from . import packages, services
 from .util import describe, digest_of
 
 IGNORED = ("/var/cache", "/var/log", "/var/tmp", "/tmp", "/run", "/dev", "/proc", "/sys", "/home", "/root",
@@ -178,7 +178,8 @@ def build(folder, state):
             if place in ("/", "/var", "/var/lib") for p in [upper + "/var/lib/dpkg/info"[len(place.rstrip("/")):]]]
     seen = {}
     raw = raw_changes(folder, seen)
-    owned = packages.owned_paths(info + ["/var/lib/dpkg/info"]) if raw else {}
+    info.append("/var/lib/dpkg/info")
+    owned = packages.owned_paths(info) if raw else {}
     changes, left, state_dirs, warnings = {}, [], set(), []
     for path in sorted(raw):
         change = raw[path]
@@ -233,6 +234,16 @@ def build(folder, state):
     marks_old = packages.automatic(old, f"{folder}/base/extended_states")
     states = _merged(folder, "/var/lib/apt/extended_states")
     marks_new = packages.automatic(new, states or f"{folder}/base/extended_states")
+    todo, because = dict(state["actions"]), {}
+    for name, unit in sorted(state.get("units", {}).items()):
+        # Only the settings were changed. The copy was restarted, so it runs with them. The real service must too.
+        if name in todo:
+            continue
+        folders = packages.config_folders(info, owned.get(packages.usr_merged(unit["file"]))) if changes else ()
+        cause = next((p for p, c in changes.items() if (c["after"] or c["before"])["type"] != "dir"
+                      and services.reads(name, unit, folders, p)), None)
+        if cause:
+            todo[name], because[name] = "restart", cause
     plan = {
         "packages": changed, "debs": debs, "missing": missing,
         "auto": sorted((marks_new - marks_old) & new.keys()),
@@ -240,7 +251,7 @@ def build(folder, state):
         "asked": sorted(c["name"] for c in changed if c["to"] and c["name"] not in marks_new),
         "purged": sorted(c["name"] for c in changed if c["action"] == "remove"
                          and not _known(status, c["name"].split(":")[0])),
-        "files": changes, "accounts": people, "services": dict(sorted(state["actions"].items())),
+        "files": changes, "accounts": people, "services": dict(sorted(todo.items())), "because": because,
         "left_behind": left, "warnings": warnings,
     }
     plan["fingerprint"] = digest_of([
@@ -392,7 +403,8 @@ def public(folder, plan):
         if path.startswith("/etc/sudoers"):
             warnings.append(f"{path} decides who may act as administrator.")
     return {"packages": clean, "files": files,
-            "services": [{"name": n, "action": a} for n, a in plan["services"].items()],
+            "services": [{"name": n, "action": a, "because": plan["because"].get(n)}
+                         for n, a in plan["services"].items()],
             "users": [u["name"] for u in people["users"]], "groups": [g["name"] for g in people["groups"]],
             "members": [{"user": u, "group": g} for u, g in people["members"]],
             "marks": [{"name": n.split(":")[0], "manual": manual} for key, manual in (("manual", True), ("auto", False))

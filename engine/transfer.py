@@ -297,6 +297,7 @@ def apply(box_folder, plan, since, say=lambda text: None):
     os.makedirs(folder, 0o700)
     todo = [c for c in plan["packages"] if live.get(c["name"]) != c["to"]]
     record = {"id": change_id, "at": time.time(), "packages": todo, "purged": plan["purged"],
+              "asked": plan["asked"],
               "auto": plan["auto"], "manual": plan["manual"], "services": plan["services"], "other": {},
               "accounts": {"users": [], "groups": [], "members": []}, "state": "saving"}
     before, ports = live_services(), services.service_ports()

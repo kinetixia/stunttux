@@ -2,6 +2,8 @@
 import os
 import sys
 
+from . import polish
+
 PL = next((os.environ[k] for k in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "").startswith("pl")
 
 TEXT = {
@@ -102,6 +104,18 @@ def t(key, **values):
     return TEXT[key][PL].format(**values)
 
 
+def sentence(text):
+    return polish.sentence(text) if PL else text
+
+
+def label(name):
+    return polish.label(name) if PL else name
+
+
+def rights(text):
+    return polish.rights(text) if PL else text
+
+
 def help_text():
     return HELP[PL]
 
@@ -154,17 +168,18 @@ def review(data):
     part(t("packages"), rows)
     rows = []
     for f in data["files"]:
-        rows.append(f"{word(f['action']):<10} {f['path']}" + (f"  ({f['rights']})" if f["rights"] else ""))
+        rows.append(f"{word(f['action']):<10} {f['path']}" + (f"  ({rights(f['rights'])})" if f["rights"] else ""))
         if f["action"] == "change" and len(data["files"]) <= 12 or f["path"].startswith("/etc/sudoers"):
             for line in f["diff"].splitlines()[:24]:
                 if not line.startswith(("---", "+++", "@@")):
                     rows.append("    " + color({"+": "32", "-": "31"}.get(line[:1], "2"), line))
     part(t("files"), rows)
-    part(t("services"), [f"{word(s['action'])}: {s['name']}" for s in data["services"]])
+    part(t("services"), [f"{word(s['action'])}: {s['name']}" + (f"  ({s['because']})" if s["because"] else "")
+                          for s in data["services"]])
     part(t("users"), [t("new_user", n=n) for n in data["users"]] + [t("new_group", n=n) for n in data["groups"]]
          + [t("member", u=m["user"], g=m["group"]) for m in data["members"]])
-    part(t("left"), [f"{x['what']}: {x['why']}" for x in data["left_behind"]])
-    part(t("warnings"), data["warnings"])
-    part(t("checks"), [f"{color('32', 'OK ') if c['ok'] else color('31', 'NO ')} {c['name']}: {c['detail']}"
+    part(t("left"), [f"{label(x['what'])}: {sentence(x['why'])}" for x in data["left_behind"]])
+    part(t("warnings"), [sentence(w) for w in data["warnings"]])
+    part(t("checks"), [f"{color('32', 'OK ') if c['ok'] else color('31', 'NO ')} {label(c['name'])}: {sentence(c['detail'])}"
                        for c in data["checks"]])
     print("\n".join(out).strip("\n") + "\n")
