@@ -64,8 +64,8 @@ Serwer WWW działa. Ktoś zmienia jego ustawienia i gubi jeden średnik.
 
 <p>
 <picture>
-  <source media="(max-width: 600px)" srcset="images/fall-phone.webp">
-  <img src="images/fall.webp" width="100%" alt="Po lewej kopia: w nginx.conf brakuje średnika, usługa nginx nie wstała, a port 80 nie odpowiada. Pingwin w kasku jest w wodzie. Po prawej prawdziwy system: serwer nadal odpowiada 200 OK, a drugi pingwin stoi suchy na lodzie">
+  <source media="(max-width: 600px)" srcset="images/fall-pl-phone.webp">
+  <img src="images/fall-pl.webp" width="100%" alt="Po lewej kopia: w nginx.conf brakuje średnika, usługa nginx nie wstała, a port 80 nie odpowiada. Pingwin w kasku jest w wodzie. Po prawej prawdziwy system: serwer nadal odpowiada 200 OK, a drugi pingwin stoi suchy na lodzie">
 </picture>
 </p>
 
@@ -77,7 +77,7 @@ Serwer padł w kopii. Prawdziwy cały czas odpowiadał. To wynik prawdziwego uru
 2. **Próba.** Zmiana trafia do kopii, w której działają jej własne usługi.
 3. **Sprawdzenie.** Kopia uruchamia się ponownie. Usługi i porty, które działały wcześniej, muszą znowu działać.
 4. **Pytanie.** Widzisz programy, pliki, usługi i konta, które się zmienią, i odpowiadasz raz.
-5. **Przeniesienie.** Ustawienia, które w międzyczasie zmienisz samodzielnie, są łączone. Jeśli zmienisz te same linie, stunttux niczego nie rusza i mówi Ci o tym.
+5. **Przeniesienie.** Usługi, których ustawienia się zmieniły, są uruchamiane ponownie. Ustawienia, które w międzyczasie zmienisz samodzielnie, są łączone. Jeśli zmienisz te same linie, stunttux niczego nie rusza i mówi Ci o tym.
 
 Jeśli po przeniesieniu przestanie działać usługa, która działała, wszystko wraca do poprzedniego stanu.
 
@@ -125,7 +125,7 @@ Pytania są po polsku, gdy system jest po polsku.
 
 ## Jak to sprawdzono
 
-Wszystkie 14 scenariuszy testowych przechodzi na Ubuntu 24.04 i na 26.04. Działają na całych systemach, uruchamianych na czas testu. Po cofnięciu programy, ustawienia i pliki są porównywane ze stanem sprzed zmiany. Na 26.04 przeniesienie aktualizacji około 80 pakietów trwało 26 sekund, a cofnięcie 23 sekundy.
+Wszystkie 15 scenariuszy testowych przechodzi na Ubuntu 24.04 i na 26.04. Działają na całych systemach, uruchamianych na czas testu. Po cofnięciu programy, ustawienia i pliki są porównywane ze stanem sprzed zmiany. Na 26.04 przeniesienie aktualizacji około 80 pakietów trwało 26 sekund, a cofnięcie 23 sekundy.
 
 Wtyczka działała w prawdziwym Claude Code 2.1.357, ale odpowiedzi modelu były przygotowane wcześniej.
 

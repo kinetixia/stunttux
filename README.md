@@ -77,7 +77,7 @@ The server went down in the copy. The real one kept answering the whole time. Th
 2. **Try.** The change is made in the copy, which runs its own services.
 3. **Check.** The copy is restarted. Services and ports that worked before have to work again.
 4. **Ask.** You see the programs, files, services and accounts that would change, and answer once.
-5. **Move.** Settings you edited in the meantime are merged. If you changed the same lines, nothing is touched and you are told.
+5. **Move.** Services whose settings changed are restarted. Settings you edited in the meantime are merged. If you changed the same lines, nothing is touched and you are told.
 
 If a service that worked stops working after the move, everything is put back.
 
@@ -125,7 +125,7 @@ The questions are in Polish when your system is in Polish, and in English otherw
 
 ## How it was tested
 
-All 14 test scenarios pass on Ubuntu 24.04 and on 26.04. They run on whole systems, booted for the test. After an undo, programs, settings and files are compared with the state before the change. On 26.04 an upgrade of about 80 packages took 26 seconds to move and 23 seconds to undo.
+All 15 test scenarios pass on Ubuntu 24.04 and on 26.04. They run on whole systems, booted for the test. After an undo, programs, settings and files are compared with the state before the change. On 26.04 an upgrade of about 80 packages took 26 seconds to move and 23 seconds to undo.
 
 The plugin was run in the real Claude Code 2.1.357 with scripted answers in place of the model.
 
