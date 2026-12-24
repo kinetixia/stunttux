@@ -214,6 +214,20 @@ class Where(Base):
         with unittest.mock.patch.object(programs, "listeners", return_value={port}):
             self.assertEqual(self.decide("curl -s http://localhost:%d/" % port, is_open=True).where, "host")
         self.assertEqual(self.decide("curl -s http://localhost:%d/" % port, is_open=True).where, "copy")
+        for text in ("lsof -i :%d", "lsof -ti:%d", "ss -ltnp 'sport = :%d'", "kill $(lsof -ti:%d)"):
+            with unittest.mock.patch.object(programs, "listeners", return_value={port}):
+                self.assertEqual(self.decide(text % port, is_open=True).where, "host", text)
+        self.assertEqual(self.decide("lsof -i :%d" % port, is_open=True).where, "copy")
+
+    def test_a_browser_game_next_to_an_open_copy(self):
+        plugins = "/home/ann/.claude/plugins/cache/kinetixia"
+        self.check(["npm create vite@latest . -- --template vanilla", "npm i three @dimforge/rapier3d-compat", "npx vite --host",
+                    'node "%s/cobblecat/dist/cobblecat.mjs" build --street "Main Street"' % plugins,
+                    'node "%s/kimpact/dist/kimpact.mjs" install src --for web' % plugins,
+                    'node "%s/ruckus/src/cli.mjs" bake && cp .ruckus/town.json public/' % plugins,
+                    'node "%s/ferret/dist/ferret.mjs" hunt http://localhost:5173 --phone' % plugins,
+                    "cp .cobblecat/web/*.glb public/map/", "glxinfo | head", "xdg-open http://localhost:5173", "pkill -f vite"],
+                   "host", is_open=True)
 
     def test_the_computer_itself(self):
         self.check(["df -h", "sudo dmesg | tail", "ip a", "lsblk", "sudo fdisk -l", "uname -a"], "host", is_open=True)

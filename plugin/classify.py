@@ -373,6 +373,8 @@ def describe(command, cwd, context, depth):
         return step(SYSTEM)
     if name in programs.WEB_CLIENTS and kind == READ and programs.own_server(args, context.uid):
         return step(HOST)
+    if name in programs.PORT_READERS and programs.own_server(args, context.uid, bare=True):
+        return step(HOST)
     if kind in (REAL, HOST, READ):
         return step(kind)
     if kind == LOOK:

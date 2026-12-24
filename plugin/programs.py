@@ -18,7 +18,7 @@ ALWAYS.update(dict.fromkeys("""
 """.split(), READ))
 ALWAYS.update(dict.fromkeys("""
     lsb_release uname hostname lsblk blkid findmnt df free uptime lscpu lspci lsusb lshw dmidecode dmesg who w last groups
-    top htop nproc smartctl nvidia-smi arch
+    top htop nproc smartctl nvidia-smi arch glxinfo glxheads eglinfo es2_info vulkaninfo vkcube clinfo xrandr wayland-info
 """.split(), LOOK))
 ALWAYS.update(dict.fromkeys("""
     apt-key add-apt-repository apt-add-repository dpkg-reconfigure update-rc.d debconf-set-selections
@@ -41,7 +41,7 @@ ALWAYS.update(dict.fromkeys("""
     scp sftp mosh kill pkill killall claude code cursor lxc incus multipass vagrant virsh qemu-system-x86_64 adb
     npx yarn pnpm bun deno cargo rustup rustc go pytest tox nox ruff mypy eslint tsc vite jest vitest mvn gradle
     gradlew dotnet flutter dart composer bundle rake rails poetry uv uvx pipenv conda mamba pyenv nvm just tmux screen
-    crontab aws gcloud az
+    crontab aws gcloud az xdg-open sensible-browser notify-send xclip wl-copy
 """.split(), HOST))
 
 # Programs whose first plain argument decides. (verbs that only read, verbs a copy cannot show, the rest)
@@ -87,6 +87,8 @@ LOOKUPS = {"which", "whereis", "type", "command", "hash"}
 LOCAL_CLIENTS = {"psql", "redis-cli", "mysql", "mariadb", "mysqladmin", "mariadb-admin", "pg_isready", "pg_lsclusters", "mongosh",
                  "valkey-cli", "rabbitmqctl", "smbclient", "varnishadm", "fail2ban-client", "memcstat", "createdb", "createuser"}
 WEB_CLIENTS = {"curl", "wget", "nc", "ncat", "telnet", "ab", "http", "https", "xh", "openssl", "dig", "nslookup"}
+# Programs that tell who waits on a port.
+PORT_READERS = {"lsof", "ss"}
 # Tools that need their project next to them, even when started with sudo.
 BUILDERS = {"make", "gmake", "ninja", "cmake", "meson", "npm", "pip", "pip3", "python", "python3", "node", "perl", "ruby", "gem", "php"}
 SHELLS = {"bash", "sh", "dash", "zsh", "ksh"}
@@ -124,9 +126,12 @@ def listeners(uid):
     return ports
 
 
-def own_server(args, uid):
-    """True when a local address belongs to a program the user started, such as a development server."""
-    found = (re.search(r"(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d+)", arg) for arg in args)
+def own_server(args, uid, bare=False):
+    """True when a local address belongs to a program the user started, such as a development server.
+
+    With `bare` a port alone is enough, as in `lsof -i :5173`."""
+    address = r"(?:^|\D):(\d+)\b" if bare else r"(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d+)"
+    found = (re.search(address, arg) for arg in args)
     ports = {int(match.group(1)) for match in found if match}
     return bool(ports and uid and ports & listeners(uid))
 

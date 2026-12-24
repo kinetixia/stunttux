@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+For people who make browser games next to a copy that is still open.
+
+- Asking which program holds a port, such as `lsof -i :5173`, looks at the real computer when your own development server uses that port. Before, the answer came from the copy, where nothing runs there.
+- Opening a page in your browser and asking about the graphics card also stay on the real computer.
+- Tried in Claude Code together with playermind, rocore, oops, cobblecat, kimpact, ferret and ruckus.
+
 ## 0.1.1
 
 - A running service restarts after the move when its settings or program changed, and the window says why.
