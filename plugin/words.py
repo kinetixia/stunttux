@@ -9,6 +9,7 @@ ENGLISH = {
     "install": "Installs", "remove": "Removes", "upgrade": "Upgrades", "downgrade": "Downgrades",
     "add": "New files", "change": "Changes files", "delete": "Deletes files",
     "needed": "+ %d needed for it",
+    "rights": "Unusual file rights", "marks": "Marks packages as kept or no longer needed",
     "users": "New users", "groups": "New groups", "members": "Gives a user the rights of a group", "services": "Services",
     "start": "start", "restart": "restart", "reload": "reload", "stop": "stop",
     "checked": "Checked in the copy: %d of %d passed", "unchecked": "Nothing was checked in the copy.",
@@ -31,6 +32,7 @@ POLISH = {
     "install": "Instaluje", "remove": "Usuwa", "upgrade": "Aktualizuje", "downgrade": "Cofa do starszej wersji",
     "add": "Nowe pliki", "change": "Zmienia pliki", "delete": "Usuwa pliki",
     "needed": "+ %d potrzebnych do tego",
+    "rights": "Nietypowe prawa plików", "marks": "Oznacza pakiety jako potrzebne lub zbędne",
     "users": "Nowi użytkownicy", "groups": "Nowe grupy", "members": "Daje użytkownikowi prawa grupy", "services": "Usługi",
     "start": "uruchomienie", "restart": "ponowne uruchomienie", "reload": "przeładowanie", "stop": "zatrzymanie",
     "checked": "Sprawdzone w kopii: %d z %d działa", "unchecked": "W kopii nic nie zostało sprawdzone.",
@@ -48,6 +50,9 @@ POLISH = {
     "off": "stunttux tu nie działa: %s Zmiany systemu trafiają od razu do prawdziwego.",
 }
 SHOWN = 6
+# Files that decide who may do what, or what runs by itself.
+POWERFUL = re.compile(r"^/etc/(sudoers|pam\.d|ssh|polkit|cron|passwd|shadow|group|security|ld\.so|profile|environment|apt/)|^/var/spool/cron"
+                      r"|^/(etc|usr/lib|lib)/systemd/system/[^/]+\.(service|timer|socket)$")
 
 
 def language():
@@ -116,8 +121,12 @@ def consent(review):
     files = rows(review, "files")
     for action in ("delete", "change", "add"):
         names = [row.get("path") for row in files if row.get("action") == action]
+        names.sort(key=lambda path: not POWERFUL.search(str(path)))  # these must not end up under "and 40 more"
         if names:
             lines.append("%s: %s" % (say(action), some(names)))
+    rights = ["%s (%s)" % (clean(row.get("path"), 80), clean(row.get("rights"), 60)) for row in files if row.get("rights")]
+    if rights:
+        lines.append("%s: %s" % (say("rights"), some(rights)))
     services = ["%s (%s)" % (clean(row.get("name"), 60), say(row["action"]) if row.get("action") in ("start", "restart", "reload", "stop") else clean(row.get("action")))
                 for row in rows(review, "services")]
     if services:
@@ -130,6 +139,9 @@ def consent(review):
     members = ["%s → %s" % (clean(row.get("user"), 40), clean(row.get("group"), 40)) for row in rows(review, "members")]
     if members:
         lines.append("%s: %s" % (say("members"), ", ".join(members)))  # never cut short, a group can mean full control
+    marks = [row.get("name") for row in rows(review, "marks")]
+    if marks:
+        lines.append("%s: %s" % (say("marks"), some(marks)))
     if len(lines) == changes:
         lines.append(say("nothing"))
     lines.append(say("checked", len(checks) - len(broken), len(checks)) if checks else say("unchecked"))

@@ -119,6 +119,15 @@ class Hook(unittest.TestCase):
         self.assertIn("FAILED", lines[0])
         self.assertEqual(lines[1], "FAILED: http://localhost/ (answers 200)")
 
+    def test_powerful_files_are_never_cut(self):
+        sys.path.insert(0, os.path.join(ROOT, "plugin"))
+        import words
+        files = [{"path": "/etc/a%02d" % n, "action": "add"} for n in range(40)]
+        files += [{"path": "/etc/sudoers.d/ann", "action": "add"}, {"path": "/usr/local/bin/x", "action": "add", "rights": "mode 4755"}]
+        window = words.consent({"files": files, "checks": [], "passed": True})
+        self.assertIn("/etc/sudoers.d/ann, /etc/a00", window)
+        self.assertIn("/usr/local/bin/x (mode 4755)", window)
+
     def test_polish_window(self):
         self.follow("sudo apt install -y nginx")
         self.follow("stunttux review")
